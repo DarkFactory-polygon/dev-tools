@@ -18,8 +18,9 @@ artifacts live. Status as of 26 November 2026.
   browser; GitHub shows HTML files as source).
 - The full reference for this repository — every tool, the strict
   installation (stages 1–3), the configuration: [README_FULL.md](README_FULL.md).
-- The step-by-step guide for colleagues (Russian for now):
-  [docs/darkfactory-for-colleagues.md](docs/darkfactory-for-colleagues.md).
+- The step-by-step guide for colleagues:
+  [docs/darkfactory-for-colleagues.en.md](docs/darkfactory-for-colleagues.en.md)
+  (in Russian: [docs/darkfactory-for-colleagues.md](docs/darkfactory-for-colleagues.md)).
 
 ## Contents
 
@@ -303,8 +304,9 @@ branch or `origin`.
 - **Known limits of `dfl`.** edge-check is nondeterministic and its rules can
   pull one spot in two directions (devtools#728); resuming a stopped
   implementation on the same branch waits for spec-runner#678; the interface
-  is Russian by default (`--lang en` covers the personal track; a fully
-  bilingual UI is devtools#769).
+  is Russian by default (`--lang en` / `DFL_LANG=en` switch what `dfl` itself
+  prints; the pipeline text of an enterprise run that comes from
+  `governance/` is still Russian — devtools#769).
 
 Sources: `install.sh`, `lite/components.toml`, `pyproject.toml`,
 `governance/`, `lite/`, `docs/darkfactory-for-colleagues.md`,
