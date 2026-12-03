@@ -177,7 +177,7 @@ def test_previous_generation_envelope_with_same_bytes_refused() -> None:
         {"behaviour-spec": (H_BEH, 2)},
         {"behaviour-spec": {"requirements": "blob-req"}},
     )
-    assert "конверт другого поколения" in statuses((r1, r2, r3), snap).of(
+    assert "envelope of another generation" in statuses((r1, r2, r3), snap).of(
         "behaviour-spec"
     )
     snap.files[envelope_path(WS, "behaviour-spec")] = envelope(r3, "behaviour-spec")
@@ -222,7 +222,9 @@ def test_ignored_record_then_next_generation_approves() -> None:
     gen = next_generation(history, "behaviour-spec")
     r4 = _beh("approve-4-1-1", "e" * 40, gen)
     history = (*history, r4)
-    assert "конверт другого поколения" in statuses(history, snap).of("behaviour-spec")
+    assert "envelope of another generation" in statuses(history, snap).of(
+        "behaviour-spec"
+    )
     snap.files[envelope_path(WS, "behaviour-spec")] = envelope(r4, "behaviour-spec")
     assert statuses(history, snap).of("behaviour-spec") == "approved"
 
@@ -269,7 +271,7 @@ def test_cascade_by_pins_without_a_history_record() -> None:
     history, snap = both_approved()
     snap.blobs["behaviour-spec"] = {"requirements": "blob-req-v2"}
     assert statuses(history, snap).of("behaviour-spec") == (
-        "not_approved:узел behaviour-spec: upstream-пины изменились после одобрения"
+        "not_approved:node behaviour-spec: the upstream pins changed after approval"
     )
 
 
@@ -364,11 +366,11 @@ def test_envelope_component_substituted_not_approved(field: str) -> None:
     )
     snap.files[path] = render_envelope(replace(env, **{field: value}))
     reason = (
-        "подставлен"
+        "substituted"
         if field == "node"
-        else "другого поколения"
+        else "of another generation"
         if field in ("generation", "request_id")
-        else "не совпадает с манифестом"
+        else "does not match the request manifest"
     )
     got = statuses(history, snap).of("requirements")
     assert (
@@ -382,7 +384,7 @@ def test_envelope_of_other_workstream_not_used() -> None:
     snap.files[envelope_path("ws-8", "requirements")] = snap.files.pop(
         envelope_path(WS, "requirements")
     )
-    assert "нет конверта" in statuses(history, snap).of("requirements")
+    assert "no envelope" in statuses(history, snap).of("requirements")
 
 
 @pytest.mark.parametrize(
@@ -397,7 +399,7 @@ def test_statuses_memo_is_per_node(order) -> None:
     st = statuses(history, snap)
     got = {node: st.of(node) for node in order}
     assert got["requirements"] == "approved"
-    assert "нет конверта" in got["behaviour-spec"]
+    assert "no envelope" in got["behaviour-spec"]
 
 
 def test_provider_twin_changed_candidate_bytes_not_approved() -> None:
@@ -405,7 +407,7 @@ def test_provider_twin_changed_candidate_bytes_not_approved() -> None:
     history, snap = both_approved()
     snap.files["spec/15-behaviour-spec.md"] = node_text("behaviour-spec", body="другое")
     assert statuses(history, snap).of("behaviour-spec") == (
-        "not_approved:узел behaviour-spec: байты узла изменились после одобрения"
+        "not_approved:node behaviour-spec: the node bytes changed after approval"
     )
 
 
@@ -511,13 +513,13 @@ def test_decider_refuses_unbound_manifest(monkeypatch, case: str) -> None:
         "foreign_ws": {"ws_id": "ws-8"},
     }.get(case, {})
     reason = {
-        "absent_in_head": "не в одобренном head",
-        "changed_in_head": "≠ манифесту одобренного head",
-        "foreign_path": "манифест: путь узла",
-        "foreign_product": "манифест: product",
-        "foreign_ws": "манифест: ws_id",
-        "head_other_request": "≠ манифесту одобренного head",
-        "pins_changed": "upstream-пины",
+        "absent_in_head": "not in the approved head",
+        "changed_in_head": "≠ the manifest of the approved head",
+        "foreign_path": "manifest: path of node",
+        "foreign_product": "manifest: product",
+        "foreign_ws": "manifest: ws_id",
+        "head_other_request": "≠ the manifest of the approved head",
+        "pins_changed": "upstream pins",
     }[case]
     req = request("approve-1-0-1", {"requirements": (H_REQ, 1)}, **kw)
     text = render_manifest(req)
@@ -554,7 +556,7 @@ def test_decider_delivery_of_other_merge_commit_unavailable(monkeypatch) -> None
     got = _decider(
         monkeypatch, _DecideOps({path: text}, {path: text}), delivered_by="n" * 40
     )(_event(req))
-    assert isinstance(got, Unavailable) and f"доставил {'n' * 40}" in got.reason
+    assert isinstance(got, Unavailable) and f"delivered {'n' * 40}" in got.reason
 
 
 def test_decider_without_binding_trust_unavailable() -> None:
@@ -574,7 +576,7 @@ def test_decider_without_binding_trust_unavailable() -> None:
     )
     got = act_status.Decider(state, object(), deps, DAG).trust()
     assert isinstance(got, Unavailable)
-    assert got.reason == "нет привязки корня доверия (§6.1 п. 1)"
+    assert got.reason == "no trust root binding (§6.1 item 1)"
 
 
 def test_decider_head_bytes_unreadable_unavailable(monkeypatch) -> None:
@@ -584,7 +586,7 @@ def test_decider_head_bytes_unreadable_unavailable(monkeypatch) -> None:
     got = decider._head_hashes(_event(req))
     assert (
         isinstance(got, Unavailable)
-        and got.reason == f"spec/10-requirements.md в {'h' * 12} не читается"
+        and got.reason == f"spec/10-requirements.md at {'h' * 12} cannot be read"
     )
 
 
@@ -597,7 +599,7 @@ def test_blobs_reader_unavailable_names_node(monkeypatch) -> None:
     )
     got = act_status._blobs(SimpleNamespace(), object(), DAG, "master")("requirements")
     assert isinstance(got, Unavailable)
-    assert got.reason == "прямые входы requirements: объект недоступен"
+    assert got.reason == "direct inputs of requirements: объект недоступен"
 
 
 def test_decider_memo_key_carries_full_identity(monkeypatch) -> None:
@@ -763,7 +765,7 @@ def test_history_fetches_squash_head_absent_locally(
         assert got == (DeliveredRequest(sq, head, req),)
         _git(clone, "cat-file", "-e", f"{head}^{{commit}}")
     else:
-        assert isinstance(got, Unavailable) and "не догружена" in got.reason
+        assert isinstance(got, Unavailable) and "not fetched" in got.reason
 
 
 def test_history_manifest_commit_without_pr_unavailable(repo: Path) -> None:
@@ -771,7 +773,7 @@ def test_history_manifest_commit_without_pr_unavailable(repo: Path) -> None:
     _branch(repo, "cand", {manifest_path(WS, req.request_id): render_manifest(req)})
     _squash(repo, "cand")
     got = act_status.load_history(GitOps({}), _state(repo), "master")
-    assert isinstance(got, Unavailable) and "нужен ровно один" in got.reason
+    assert isinstance(got, Unavailable) and "exactly one is required" in got.reason
 
 
 def test_manifest_edited_after_delivery_unavailable(repo: Path) -> None:
@@ -784,7 +786,7 @@ def test_manifest_edited_after_delivery_unavailable(repo: Path) -> None:
     got = act_status.load_history(GitOps({m1: (7, head)}), _state(repo), "master")
     assert (
         isinstance(got, Unavailable)
-        and "запись истории изменена после доставки" in got.reason
+        and "history record changed after delivery" in got.reason
     )
 
 
@@ -805,7 +807,7 @@ def test_history_manifest_off_its_path_unavailable(repo: Path, component: str) -
     got = act_status.load_history(GitOps({m1: (7, head)}), _state(repo), "master")
     assert (
         isinstance(got, Unavailable)
-        and "манифест лежит не по своему пути" in got.reason
+        and "the manifest is not at its own path" in got.reason
     )
 
 
@@ -822,8 +824,7 @@ def test_history_stop_off_its_path_unavailable(repo: Path, component: str) -> No
     _merge(repo, "stop")
     got = act_status.load_history(GitOps({}), _state(repo), "master")
     assert (
-        isinstance(got, Unavailable)
-        and "остановка лежит не по своему пути" in got.reason
+        isinstance(got, Unavailable) and "the stop is not at its own path" in got.reason
     )
 
 
@@ -837,7 +838,7 @@ def test_history_stop_edited_after_delivery_unavailable(repo: Path) -> None:
     got = act_status.load_history(GitOps({}), _state(repo), "master")
     assert (
         isinstance(got, Unavailable)
-        and "запись истории изменена после доставки" in got.reason
+        and "history record changed after delivery" in got.reason
     )
 
 
@@ -853,7 +854,7 @@ def test_history_unreadable_base_unavailable() -> None:
     )
     assert (
         isinstance(got, Unavailable)
-        and got.reason == "история master: first-parent не прочитан"
+        and got.reason == "history of master: first-parent not read"
     )
 
 
@@ -886,7 +887,7 @@ def test_pr_for_merge_needs_exactly_one() -> None:
         == 7
     )
     got = act_status.pr_for_merge(_Ops([]), "o/p", m)
-    assert isinstance(got, Unavailable) and "нужен ровно один" in got.reason
+    assert isinstance(got, Unavailable) and "exactly one is required" in got.reason
 
 
 def test_config_home_resolution() -> None:
@@ -985,7 +986,7 @@ def _refs(repo: Path) -> str:
     return _git(repo, "for-each-ref", "--format=%(refname) %(objectname)")
 
 
-STOPPED = "узел requirements: not_approved:stopped:g1"
+STOPPED = "node requirements: not_approved:stopped:g1"
 
 
 def test_noop_refusal_reads_fresh_product_base(tmp_path: Path, monkeypatch) -> None:
@@ -1127,7 +1128,7 @@ def test_production_snapshot_command_is_isolated(tmp_path: Path, monkeypatch) ->
     assert isolation == ("1", os.devnull, "0", str(profile), "", "", "1")
     assert [k for k in env if k.startswith("GIT_") and k not in ISOLATION] == []
     assert not any("origin" in c for c, _e in calls)
-    assert got.detail == "fetch owner/p master: код 128"
+    assert got.detail == "fetch owner/p master: code 128"
 
 
 ISOLATION = {
@@ -1159,7 +1160,7 @@ def test_snapshot_rejects_non_slug_source(
 
     monkeypatch.setattr(ops_mod.subprocess, "run", lambda *a, **k: pytest.fail("git"))
     got = RealOps().snapshot_open(str(tmp_path), slug, "master")
-    assert got.detail == f"repo_slug {slug!r} — не owner/repo"
+    assert got.detail == f"repo_slug {slug!r} is not owner/repo"
 
 
 def test_noop_refusal_refuses_unfetchable_product(tmp_path: Path, monkeypatch) -> None:
@@ -1169,7 +1170,7 @@ def test_noop_refusal_refuses_unfetchable_product(tmp_path: Path, monkeypatch) -
     origin.rename(tmp_path / "owner" / "gone")
     review_live(monkeypatch)
     got = act_status.noop_refusal(clone_state(clone), ops, DAG, ["requirements"])
-    assert got == "свежая база: снимок owner/p@master: fetch owner/p master: код 128"
+    assert got == "fresh base: snapshot owner/p@master: fetch owner/p master: code 128"
 
 
 def test_interleaved_snapshots_are_independent(tmp_path: Path) -> None:
@@ -1362,7 +1363,7 @@ def test_snapshot_ops_denies_unlisted_methods(tmp_path: Path, name: str) -> None
     `AttributeError` с именем метода; клон не читается."""
     _origin, clone, ops = remote_stop_world(tmp_path)
     with act_status.fresh_base(clone_state(clone), ops) as (_sha, reader):
-        with pytest.raises(AttributeError, match=f"{name!r} не разрешён"):
+        with pytest.raises(AttributeError, match=f"{name!r} is not allowed"):
             getattr(reader, name)
 
 
@@ -1452,7 +1453,10 @@ def test_decider_without_journal_unavailable(monkeypatch) -> None:
     )
     decider = act_status.Decider(state, object(), deps, DAG, trust=object())
     got = decider.legacy(5, lambda: pytest.fail("старый контракт"))
-    assert isinstance(got, Unavailable) and got.reason == "журнал периметра не задан"
+    assert (
+        isinstance(got, Unavailable)
+        and got.reason == "the perimeter journal is not set"
+    )
 
 
 def test_live_policy_without_epochs_unavailable(monkeypatch) -> None:
@@ -1478,14 +1482,16 @@ def test_live_policy_without_epochs_unavailable(monkeypatch) -> None:
         settings=None,
     )
     got = act_status.live_policy(SimpleNamespace(repo_slug=SLUG), deps)
-    assert isinstance(got, Unavailable) and got.reason == "журнал эпох не прочитан"
+    assert (
+        isinstance(got, Unavailable) and got.reason == "the epoch journal was not read"
+    )
 
 
 def test_snapshot_of_non_repository_unavailable(tmp_path: Path) -> None:
     """`target_dir` — не репозиторий: снимок не создаётся, fetch не зовётся."""
     got = RealOps().snapshot_open(str(tmp_path), "owner/p", "master")
     assert got.outcome is Outcome.UNAVAILABLE
-    assert got.detail == "репозиторий продукта не читается"
+    assert got.detail == "the product repository is unreadable"
 
 
 # --- читатели вне act_*: read_dag_state и _require_upstream_ready (Step 5) ------------
@@ -1541,9 +1547,7 @@ def test_read_dag_state_mode_unset_unresolved(monkeypatch) -> None:
         act_status, "mode_probe", lambda state, deps=None: Unavailable("нет привязки")
     )
     got = approve_node.read_dag_state(_reader_state(), _BaseOps(BASE_TEXTS), DAG)
-    assert (
-        got.evidence is None and got.unresolved == "режим акта продукта: нет привязки"
-    )
+    assert got.evidence is None and got.unresolved == "product act mode: нет привязки"
 
 
 def test_read_dag_state_review_statuses(monkeypatch) -> None:
@@ -1595,10 +1599,10 @@ def test_require_upstream_ready_in_review(monkeypatch, case: str) -> None:
         _reader_state(), _BaseOps(BASE_TEXTS), DAG, "behaviour-spec"
     )
     reason = {
-        "mode_unset": "режим акта продукта (upstream behaviour-spec): нет привязки",
-        "upstream_unavailable": "upstream requirements узла behaviour-spec: "
+        "mode_unset": "product act mode (upstream behaviour-spec): нет привязки",
+        "upstream_unavailable": "upstream requirements of node behaviour-spec: "
         "unavailable:df-trust: 502",
-        "upstream_not_approved": "upstream requirements не одобрен (review/v1): "
+        "upstream_not_approved": "upstream requirements is not approved (review/v1): "
         "stopped:g1",
     }.get(case)
     if reason is None:
@@ -1681,14 +1685,14 @@ def test_bad_settings_is_a_named_refusal(bad_settings, tmp_path: Path) -> None:
     state = _reader_state()
     got = approve_node.read_dag_state(state, _BaseOps(BASE_TEXTS), DAG)
     assert got.evidence is None
-    assert got.unresolved.startswith("режим акта продукта: настройки акта: ")
+    assert got.unresolved.startswith("product act mode: act settings: ")
     refusal = act_status.noop_refusal(state, _BaseOps(BASE_TEXTS), DAG)
     assert refusal is not None
-    assert refusal.startswith("режим акта продукта: настройки акта: ")
+    assert refusal.startswith("product act mode: act settings: ")
     gate = act_status.gate_run(
         state, object(), DAG, candidate=True, out=tmp_path / "ns.json"
     )
-    assert isinstance(gate, Unavailable) and gate.reason.startswith("настройки акта: ")
+    assert isinstance(gate, Unavailable) and gate.reason.startswith("act settings: ")
     assert not (tmp_path / "ns.json").exists()
 
 
@@ -1791,7 +1795,9 @@ def test_s8_provider_reads_inputs_from_base(tmp_path: Path, monkeypatch) -> None
 
     s8, s4 = provider(False), provider(True)
     assert set(s8) == {"behaviour-spec"}
-    assert s8["behaviour-spec"].startswith("unavailable:прямые входы behaviour-spec")
+    assert s8["behaviour-spec"].startswith(
+        "unavailable:direct inputs of behaviour-spec"
+    )
     assert not s4["behaviour-spec"].startswith("unavailable:")
 
 
@@ -1826,14 +1832,14 @@ def test_mode_probe_test_run_strict_config_unavailable() -> None:
     """Правленый run.json: прогон test при strict-конфиге синтетики не получает."""
     got = _REAL_MODE_PROBE(_mode_state("test"))
     assert isinstance(got, Unavailable)
-    assert "режим прогона test ≠ режиму конфига" in got.reason
+    assert "run mode test ≠ the config mode" in got.reason
 
 
 def test_mode_probe_test_run_no_config_unavailable(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "empty"))
     got = _REAL_MODE_PROBE(_mode_state("test"))
     assert isinstance(got, Unavailable)
-    assert "≠ режиму конфига" in got.reason
+    assert "≠ the config mode" in got.reason
 
 
 def test_mode_probe_test_run_broken_config_unavailable(tmp_path, monkeypatch) -> None:
@@ -1843,7 +1849,7 @@ def test_mode_probe_test_run_broken_config_unavailable(tmp_path, monkeypatch) ->
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     got = _REAL_MODE_PROBE(_mode_state("test"))
     assert isinstance(got, Unavailable)
-    assert got.reason.startswith("конфиг DarkFactory: ")
+    assert got.reason.startswith("DarkFactory config: ")
 
 
 def test_mode_probe_strict_run_test_config_uses_live_policy(
@@ -1853,7 +1859,7 @@ def test_mode_probe_strict_run_test_config_uses_live_policy(
     _test_config(tmp_path, monkeypatch, "test")
     got = _REAL_MODE_PROBE(_mode_state("strict"))
     assert isinstance(got, Unavailable)
-    assert "нет привязки корня доверия" in got.reason
+    assert "no trust root binding" in got.reason
 
 
 def test_mode_probe_unknown_run_mode_unavailable() -> None:
@@ -1868,4 +1874,4 @@ def test_mode_probe_strict_run_without_binding_unavailable() -> None:
     )
     got = _REAL_MODE_PROBE(state)
     assert isinstance(got, Unavailable)
-    assert "нет привязки корня доверия" in got.reason
+    assert "no trust root binding" in got.reason

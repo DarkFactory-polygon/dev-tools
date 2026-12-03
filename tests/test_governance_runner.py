@@ -5467,7 +5467,7 @@ def test_deliver_refuses_when_target_profile_lacks_design(
     message = str(exc_info.value)
     assert "design" in message.lower()
     assert "authority-root" in message
-    assert "мерж человеком" in message
+    assert "a human merges it" in message
 
 
 def test_deliver_refuses_when_target_profile_lacks_decomposition(
@@ -5511,7 +5511,7 @@ def test_deliver_refuses_when_target_profile_lacks_decomposition(
     message = str(exc_info.value)
     assert "decomposition" in message.lower()
     assert "authority-root" in message
-    assert "мерж человеком" in message
+    assert "a human merges it" in message
 
 
 def test_deliver_refuses_when_target_profile_lacks_acceptance(
@@ -5554,7 +5554,7 @@ def test_deliver_refuses_when_target_profile_lacks_acceptance(
     message = str(exc_info.value)
     assert "acceptance" in message.lower()
     assert "authority-root" in message
-    assert "мерж человеком" in message
+    assert "a human merges it" in message
 
 
 def test_resume_after_profile_delivered_continues_run(
@@ -11227,7 +11227,7 @@ def test_s4_completed_gate_rerun_without_admission(
     with pytest.raises(RuntimeError, match="гейт S4 заново"):
         runner._step_gate(state, ops)
     assert (
-        f"допуск review/v1 не подтверждён (узел charter: {verdict})"
+        f"допуск review/v1 не подтверждён (node charter: {verdict})"
         in capsys.readouterr().out
     )
 
@@ -11262,7 +11262,7 @@ def test_s8_completed_gate_rerun_without_admission(
     assert runner._step_s8(state, ops) is False
     assert state.ops["gate-authoritative"]["status"] == "started"
     assert (
-        f"допуск review/v1 не подтверждён (узел design: {verdict})"
+        f"допуск review/v1 не подтверждён (node design: {verdict})"
         in capsys.readouterr().out
     )
 
@@ -11862,7 +11862,7 @@ def test_test_mode_candidate_waits_checks_before_merge(
     assert not any(c[0] == "human_merge" for c in ops.calls)
     reason = (rs.run_dir("r-3c3-red") / "stop-reason.txt").read_text()
     assert "ci" in reason and "#777" in reason
-    assert "красные" in reason
+    assert "are red" in reason
 
 
 def test_test_mode_candidate_unreadable_facts_stop_without_merge(

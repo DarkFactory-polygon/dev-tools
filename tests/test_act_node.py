@@ -303,7 +303,7 @@ def test_review_mode_without_review_v1_refuses(world: World, stand: Stand) -> No
 def test_unset_mode_refuses_creation(world: World, stand: Stand) -> None:
     """B1-5: нет привязки / удалённая запись / откат — не legacy, а отказ создания."""
     stand.mode_unset = "нет привязки корня доверия"
-    with pytest.raises(RuntimeError, match="режим акта"):
+    with pytest.raises(RuntimeError, match="product act mode"):
         approve(world, "charter")
     assert al.requests(world.state) == []
 
@@ -312,7 +312,7 @@ def test_creation_refuses_unset_mode_itself(world: World) -> None:
     """Task 16: `creation` сама отказывает при неустановленном режиме, не полагаясь
     на ранний отказ `_propose` (вызывающий может её не иметь)."""
     deps = act_status.Deps(None, None, None, (), None, None, None, None)
-    with pytest.raises(RuntimeError, match="режим акта продукта: нет привязки"):
+    with pytest.raises(RuntimeError, match="product act mode: нет привязки"):
         act_node.creation(world.state, world.ops, deps, Unavailable("нет привязки"))
 
 
@@ -354,7 +354,7 @@ def test_open_candidate_head_moved_between_reads(
         "open_review",
         lambda t, repo, n: v3.ReviewFacts(SLUG, n, "0" * 40, "master", "OPEN", (), ()),
     )
-    with pytest.raises(RuntimeError, match="сдвинулась между чтениями"):
+    with pytest.raises(RuntimeError, match="moved between reads"):
         approve(world, "charter")
     assert world.forge.prs[pr]["state"] == "OPEN"
     assert world.state.ops[key]["status"] == al.STATUS_STARTED
@@ -365,7 +365,7 @@ def test_open_candidate_in_merge_mode_refused(world: World, stand: Stand) -> Non
     _key, _op, pr = _candidate(world)
     stand.approve_head(pr)
     stand.mode = "merge"
-    with pytest.raises(RuntimeError, match="а режим продукта сейчас — merge"):
+    with pytest.raises(RuntimeError, match="but the product mode now is merge"):
         approve(world, "charter")
     assert world.forge.prs[pr]["state"] == "OPEN"
 
@@ -404,7 +404,7 @@ def test_join_live_legacy_request_refused(
     _level_three(world, stand, monkeypatch)
     first = approve(world, "design")  # заявка без маркера над шагом
     stand.mode = "review"
-    with pytest.raises(RuntimeError, match="в одну заявку они не соединяются"):
+    with pytest.raises(RuntimeError, match="they are not joined into one request"):
         approve(world, "acceptance")
     assert world.state.ops[first.request]["status"] == al.STATUS_STARTED
     assert world.state.ops[first.request]["nodes"] == ["design"]
@@ -424,7 +424,7 @@ def test_join_request_pinned_to_other_activation_refused(
         "mode_probe",
         lambda state, deps=None: replace(stand.live(), activation=newer),
     )
-    with pytest.raises(RuntimeError, match="закрепила другую активацию"):
+    with pytest.raises(RuntimeError, match="pinned another policy activation"):
         approve(world, "acceptance")
     assert world.state.ops[first.request]["nodes"] == ["design"]
 
@@ -438,7 +438,9 @@ def test_review_status_unavailable_blocks_proposal(
     monkeypatch.setattr(
         act_status.Statuses, "of", lambda self, node: "unavailable:история"
     )
-    with pytest.raises(RuntimeError, match="статус узла charter: unavailable:история"):
+    with pytest.raises(
+        RuntimeError, match="status of node charter: unavailable:история"
+    ):
         approve(world, "charter")
     assert al.requests(world.state) == []
 
@@ -447,7 +449,7 @@ def test_read_dag_state_mode_unset(world: World, stand: Stand) -> None:
     """b5 (`approve_node.read_dag_state#mode_unset`)."""
     stand.mode_unset = "нет привязки корня доверия"
     got = an.read_dag_state(world.state, world.ops, an.bundle_dag.dag_for(None))
-    assert got.unresolved == "режим акта продукта: нет привязки корня доверия"
+    assert got.unresolved == "product act mode: нет привязки корня доверия"
 
 
 def test_read_dag_state_status_unavailable(
@@ -482,9 +484,12 @@ def test_read_dag_state_review_debt(
 @pytest.mark.parametrize(
     "verdict,match",
     [
-        (None, "режим акта продукта \\(upstream"),
-        ("unavailable:история", "upstream charter узла .*: unavailable:история"),
-        ("not_approved:act:d1_no_act", "upstream charter не одобрен \\(review/v1\\)"),
+        (None, "product act mode \\(upstream"),
+        ("unavailable:история", "upstream charter of node .*: unavailable:история"),
+        (
+            "not_approved:act:d1_no_act",
+            "upstream charter is not approved \\(review/v1\\)",
+        ),
     ],
     ids=["mode_unset", "upstream_unavailable", "upstream_not_approved"],
 )
@@ -621,7 +626,7 @@ def test_frontmatter_noop_refused_when_mode_unavailable(
     drive_to_approved(world, "charter")
     stand.mode_unset = "нет привязки корня доверия"
     with pytest.raises(
-        RuntimeError, match="режим акта продукта .узел charter.: нет привязки"
+        RuntimeError, match="product act mode .node charter.: нет привязки"
     ):
         approve(world, "charter")
 
@@ -639,7 +644,7 @@ def test_frontmatter_noop_in_review_needs_status(
         act_status.Statuses, "of", lambda self, node: act_status.APPROVED
     )
     noop = approve(world, "charter")
-    assert noop.message == "charter: честно одобрен — одобрять нечего (no-op)"
+    assert noop.message == "charter: honestly approved — nothing to approve (no-op)"
     monkeypatch.setattr(
         act_status.Statuses, "of", lambda self, node: "not_approved:legacy_provenance"
     )
@@ -659,7 +664,7 @@ def test_review_noop_needs_current_status(
         act_status.Statuses, "of", lambda self, node: act_status.APPROVED
     )
     noop = approve(world, "charter")
-    assert noop.message == "charter: честно одобрен (review/v1) — no-op"
+    assert noop.message == "charter: honestly approved (review/v1) — no-op"
     monkeypatch.setattr(
         act_status.Statuses, "of", lambda self, node: "not_approved:stopped:g1"
     )
@@ -676,7 +681,7 @@ def test_merged_unmarked_with_unset_mode_stays_alive(
     key, _op, pr = _candidate(world)
     merge_pr(world, pr)
     stand.mode_unset = "ACT_MODE: обратное переключение review → merge"
-    with pytest.raises(RuntimeError, match="режим акта"):
+    with pytest.raises(RuntimeError, match="product act mode"):
         approve(world, "charter")
     assert world.state.ops[key]["status"] == al.STATUS_STARTED
 
@@ -687,7 +692,7 @@ def test_act_removed_from_ledger_with_manifest_in_head(
     """Приёмка №13 / P1-2: зеркало `act` удалено, манифест в голове — отказ."""
     key, _pr = _deliver(world, stand)
     world.state.ops[key].pop("act")
-    with pytest.raises(RuntimeError, match="зеркало act в run.json расходится"):
+    with pytest.raises(RuntimeError, match="the act mirror in run.json diverges"):
         approve(world, "charter")
     assert world.state.ops[key]["status"] == al.STATUS_INVALIDATED
 
@@ -714,7 +719,9 @@ def test_unreadable_manifest_in_head_invalidates(world: World, stand: Stand) -> 
     _git(world.human, "commit", "-qam", "broken manifest")
     _git(world.human, "push", "-q", "origin", branch)
     stand.approve_head(pr)
-    with pytest.raises(RuntimeError, match="манифест в одобренном коммите не читается"):
+    with pytest.raises(
+        RuntimeError, match="the manifest in the approved commit cannot be read"
+    ):
         approve(world, "charter")
     assert world.state.ops[key]["status"] == al.STATUS_INVALIDATED
 
@@ -723,9 +730,9 @@ BINDING_TWINS = {
     # компонент → (подмена манифеста, точная причина `_binding_refusal`)
     "product": (
         lambda r: replace(r, product="owner/other"),
-        "манифест: product owner/other",
+        "manifest: product owner/other",
     ),
-    "ws_id": (lambda r: replace(r, ws_id="ws-other"), "манифест: ws_id ws-other"),
+    "ws_id": (lambda r: replace(r, ws_id="ws-other"), "manifest: ws_id ws-other"),
     "node_path": (
         lambda r: replace(
             r,
@@ -734,13 +741,13 @@ BINDING_TWINS = {
                 for n, e in r.nodes.items()
             },
         ),
-        "манифест: путь узла",
+        "manifest: path of node",
     ),
     "upstream_pins": (
         lambda r: replace(
             r, upstream_pins={n: {"charter": "f" * 40} for n in r.upstream_pins}
         ),
-        "upstream-пины",
+        "upstream pins",
     ),
 }
 
@@ -778,7 +785,7 @@ def test_recorded_act_differs_from_decision_unresolved(
     ]  # finalize не смёржен: акт записан, заявка жива
     approve(world, "charter")
     world.state.ops[key]["review_id"] = "99"
-    with pytest.raises(RuntimeError, match="записан акт 99/"):
+    with pytest.raises(RuntimeError, match="the recorded act is 99/"):
         approve(world, "charter")
     assert world.state.ops[key]["review_id"] == "99"
 
@@ -811,7 +818,7 @@ def test_envelope_commit_not_made_is_refused(
         "rev_parse",
         lambda target, ref: None if ref == "HEAD" else real(target, ref),
     )
-    with pytest.raises(RuntimeError, match="коммит конверта не состоялся"):
+    with pytest.raises(RuntimeError, match="the envelope commit did not happen"):
         approve(world, "charter")
     assert world.state.ops[key].get("finalize_head_sha") is None
 
@@ -833,7 +840,7 @@ def test_head_hashes_unreadable_node_unavailable(world: World) -> None:
 
     got = act_node._head_hashes(world.state, _Ops(), req, "h" * 40)
     assert isinstance(got, Unavailable) and got.reason.endswith(
-        f"в {'h' * 12} не читается"
+        f"at {'h' * 12} cannot be read"
     )
 
 
@@ -884,7 +891,8 @@ def test_stop_between_act_and_finalize_merge_not_reported_approved(
         act_status.Statuses, "of", lambda self, node: "not_approved:stopped:g1"
     )
     with pytest.raises(
-        RuntimeError, match="узлы не одобрены — узел charter: not_approved:stopped:g1"
+        RuntimeError,
+        match="the nodes are not approved — node charter: not_approved:stopped:g1",
     ):
         approve(world, "charter")
     assert world.state.ops[key]["status"] == al.STATUS_COMPLETED
@@ -894,7 +902,7 @@ def test_finalize_merged_outside_base_invalidates(world: World, stand: Stand) ->
     """B1-15: конверт верен, но merge-коммит finalize недостижим из базы — не «в base»."""
     key, _pr = _deliver(world, stand)
     world.ops.is_ancestor = lambda target, sha, ref: False  # type: ignore[method-assign]
-    with pytest.raises(RuntimeError, match="не в базу"):
+    with pytest.raises(RuntimeError, match="not into base"):
         approve(world, "charter")
     assert world.state.ops[key]["status"] == al.STATUS_INVALIDATED
 
@@ -928,7 +936,7 @@ def test_finalize_delivered_envelope_component_substituted_invalidates(
         return render_envelope(replace(env, **{field: _substitute(env, field)}))
 
     monkeypatch.setattr(world.ops, "show_file", tampered)
-    with pytest.raises(RuntimeError, match="не тот конверт"):
+    with pytest.raises(RuntimeError, match="a wrong envelope"):
         approve(world, "charter")
     assert world.state.ops[key]["status"] == al.STATUS_INVALIDATED
 
@@ -1084,7 +1092,7 @@ def test_reopen_refuses_foreign_stop_pr_before_merge(
     }[record]
     stop_pr = _foreign_stop_pr(world, files)
     calls = len(world.forge.merge_calls)
-    with pytest.raises(RuntimeError, match=f"stop-PR #{stop_pr}.*разберите вручную"):
+    with pytest.raises(RuntimeError, match=f"stop-PR #{stop_pr}.*resolve manually"):
         act_node.reopen(world.state, world.ops, an.bundle_dag.dag_for(None), "charter")
     assert world.forge.prs[stop_pr]["state"] == "OPEN"
     assert len(world.forge.merge_calls) == calls
@@ -1111,7 +1119,7 @@ def test_reopen_extra_file_in_earlier_commit_refused(
     _git(world.human, "push", "-q", "origin", branch)
     stop_pr = world.ops.create_pr(str(world.target), SLUG, branch, "t", "b", "")
     calls = len(world.forge.merge_calls)
-    with pytest.raises(RuntimeError, match="разберите вручную"):
+    with pytest.raises(RuntimeError, match="resolve manually"):
         act_node.reopen(world.state, world.ops, an.bundle_dag.dag_for(None), "charter")
     assert world.forge.prs[stop_pr]["state"] == "OPEN"
     assert len(world.forge.merge_calls) == calls
@@ -1145,7 +1153,7 @@ def test_reopen_stop_pr_into_other_branch_refused(world: World, stand: Stand) ->
     stop_pr = _foreign_stop_pr(world, {stop_path(WS_ID, "charter", 1): _OWN_STOP})
     world.forge.prs[stop_pr]["base"] = "release-x"
     calls = len(world.forge.merge_calls)
-    with pytest.raises(RuntimeError, match="вливается в release-x.*разберите вручную"):
+    with pytest.raises(RuntimeError, match="merges into release-x.*resolve manually"):
         act_node.reopen(world.state, world.ops, an.bundle_dag.dag_for(None), "charter")
     assert world.forge.prs[stop_pr]["state"] == "OPEN"
     assert len(world.forge.merge_calls) == calls
@@ -1158,7 +1166,7 @@ def test_reopen_stop_pr_base_unreadable_unresolved(world: World, stand: Stand) -
     stop_pr = _foreign_stop_pr(world, {stop_path(WS_ID, "charter", 1): _OWN_STOP})
     world.forge.prs[stop_pr]["base"] = None
     calls = len(world.forge.merge_calls)
-    with pytest.raises(RuntimeError, match="факт не установлен.*база stop-PR"):
+    with pytest.raises(RuntimeError, match="fact not established.*the base of stop-PR"):
         act_node.reopen(world.state, world.ops, an.bundle_dag.dag_for(None), "charter")
     assert len(world.forge.merge_calls) == calls
 
@@ -1174,8 +1182,8 @@ def test_reopen_closed_stop_pr_names_remedy(world: World, stand: Stand) -> None:
     world.forge.prs[stop_pr]["state"] = "CLOSED"
     with pytest.raises(
         RuntimeError,
-        match=f"stop-PR #{stop_pr} закрыт без мержа.*git push origin --delete {branch}"
-        ".*повторите --reopen charter",
+        match=f"stop-PR #{stop_pr} was closed without a merge.*git push origin --delete "
+        f"{branch}.*repeat --reopen charter",
     ):
         act_node.reopen(world.state, world.ops, an.bundle_dag.dag_for(None), "charter")
     world.ops.delete_remote_branch(SLUG, branch)
@@ -1202,7 +1210,7 @@ def test_reopen_stop_branch_without_pr_names_remedy(world: World, stand: Stand) 
     before = len(world.forge.prs)
     with pytest.raises(
         RuntimeError,
-        match=f"ветка есть без stop-PR.*git push origin --delete {branch}",
+        match=f"the branch exists without a stop-PR.*git push origin --delete {branch}",
     ):
         act_node.reopen(world.state, world.ops, an.bundle_dag.dag_for(None), "charter")
     assert len(world.forge.prs) == before
@@ -1285,7 +1293,7 @@ def test_open_head_hashes_unreadable_unresolved(
     monkeypatch.setattr(
         act_node, "_head_hashes", lambda *a: Unavailable("show не ответил")
     )
-    with pytest.raises(RuntimeError, match="факт не установлен"):
+    with pytest.raises(RuntimeError, match="fact not established"):
         approve(world, "charter")
     assert world.forge.merge_calls == []
     assert world.state.ops[key]["status"] == al.STATUS_STARTED
@@ -1314,7 +1322,7 @@ def test_open_base_tip_unreadable_unresolved(
         return real(repo_slug, branch)
 
     monkeypatch.setattr(world.ops, "remote_branch_head_fact", tip)
-    with pytest.raises(RuntimeError, match="верхушка базы master"):
+    with pytest.raises(RuntimeError, match="tip of base master"):
         approve(world, "charter")
     assert world.forge.merge_calls == []
     assert world.state.ops[key]["status"] == al.STATUS_STARTED
@@ -1324,7 +1332,9 @@ def test_content_hash_marker_of_other_act_refused() -> None:
     """m-2: маркер `approval_act` узла не равен акту заявки — проекция не
     вычисляется, заявка не создаётся (отказ до записи)."""
     text = "---\nspec_stage: x\napproval_act: review/v9\n---\nтело\n"
-    with pytest.raises(RuntimeError, match="self-hash узла в проекции review/v1"):
+    with pytest.raises(
+        RuntimeError, match="self-hash of the node in projection review/v1"
+    ):
         an._content_hash(text, "review/v1")
 
 
@@ -1333,7 +1343,7 @@ def test_open_retargeted_candidate_not_delivered(world: World, stand: Stand) -> 
     key, _op, pr = _candidate(world)
     stand.approve_head(pr)
     world.forge.prs[pr]["base"] = "release"
-    with pytest.raises(RuntimeError, match="базу прогона"):
+    with pytest.raises(RuntimeError, match="the run base"):
         approve(world, "charter")
     assert world.forge.merge_calls == []
     assert world.state.ops[key]["status"] == al.STATUS_STARTED
@@ -1350,7 +1360,7 @@ def test_reopen_post_merge_record_check_is_independent(
     wrong = render_stop(StopRecord("charter", 1, "не тот повод"))
     stop_pr = _foreign_stop_pr(world, {stop_path(WS_ID, "charter", 1): wrong})
     monkeypatch.setattr(act_node, "stop_pr_defect", lambda *a: None)
-    with pytest.raises(RuntimeError, match="записи остановки"):
+    with pytest.raises(RuntimeError, match="does not carry the stop record"):
         act_node.reopen(world.state, world.ops, an.bundle_dag.dag_for(None), "charter")
     assert world.forge.prs[stop_pr]["state"] == "MERGED"
 
@@ -1398,7 +1408,7 @@ def test_reopen_new_event_between_read_and_stop_check(
         return (*history, DeliveredRequest("n" * 40, "h" * 40, newer))
 
     monkeypatch.setattr(act_status, "load_history", racing)
-    with pytest.raises(RuntimeError, match="не эта остановка"):
+    with pytest.raises(RuntimeError, match="is not this stop"):
         act_node.reopen(world.state, world.ops, an.bundle_dag.dag_for(None), "charter")
 
 
@@ -1410,8 +1420,8 @@ def test_reopen_refuses_stop_pr_outside_base(world: World, stand: Stand) -> None
     branch = f"stop/{WS_ID}-charter-g1"
     with pytest.raises(
         RuntimeError,
-        match=f"не в базу master.*разберите вручную.*git push origin --delete {branch}"
-        ".*повторите --reopen charter",
+        match=f"not into base master.*resolve manually.*git push origin --delete {branch}"
+        ".*repeat --reopen charter",
     ):
         act_node.reopen(world.state, world.ops, an.bundle_dag.dag_for(None), "charter")
 
@@ -1436,8 +1446,8 @@ def test_reopen_found_stop_pr_merged_outside_base_names_remedy(
     with pytest.raises(
         RuntimeError,
         # «(<ветка>)» — отказ найденного PR (`_unusable_stop_pr`), а не второй рубеж
-        match=f"stop-PR #{stop_pr} смёржен не в базу master \\({branch}\\).*git push "
-        f"origin --delete {branch}.*повторите --reopen charter",
+        match=f"stop-PR #{stop_pr} was merged not into base master \\({branch}\\).*git "
+        f"push origin --delete {branch}.*repeat --reopen charter",
     ):
         act_node.reopen(world.state, world.ops, an.bundle_dag.dag_for(None), "charter")
     world.ops.delete_remote_branch(SLUG, branch)
@@ -1465,7 +1475,7 @@ def test_reopen_stop_pr_retargeted_during_checks_wait_not_merged(
 
     monkeypatch.setattr(an, "_await_required_checks", retarget_while_waiting)
     calls = len(world.forge.merge_calls)
-    with pytest.raises(RuntimeError, match="вливается в release-x.*разберите вручную"):
+    with pytest.raises(RuntimeError, match="merges into release-x.*resolve manually"):
         act_node.reopen(world.state, world.ops, an.bundle_dag.dag_for(None), "charter")
     assert len(world.forge.merge_calls) == calls
     assert world.forge.prs[stop_pr]["state"] == "OPEN"
@@ -1485,7 +1495,7 @@ def test_reopen_mode_unset_refused(world: World, stand: Stand) -> None:
     approve(world, "charter")
     stand.mode_unset = "нет привязки корня доверия"
     before = len(world.forge.prs)
-    with pytest.raises(RuntimeError, match="режим акта продукта .--reopen charter."):
+    with pytest.raises(RuntimeError, match="product act mode .--reopen charter."):
         act_node.reopen(world.state, world.ops, an.bundle_dag.dag_for(None), "charter")
     assert len(world.forge.prs) == before
 
@@ -1507,7 +1517,7 @@ def test_reopen_outside_review_mode_is_old_path(world: World, stand: Stand) -> N
 def test_unreadable_settings_refuse_creation(world: World, stand: Stand) -> None:
     """Настройки установки не читаются — отказ создания, а не заявка без маркера."""
     stand.settings = Unavailable("настройки акта: act.toml битый")  # type: ignore[assignment]
-    with pytest.raises(RuntimeError, match="настройки акта"):
+    with pytest.raises(RuntimeError, match="act settings: настройки акта"):
         approve(world, "charter")
     assert al.requests(world.state) == []
 
@@ -1521,7 +1531,7 @@ def test_approve_node_audits_late_dismissal(world: World, stand: Stand) -> None:
         v3.Dismissal("11", "alice", "2030-01-01T00:00:00Z", "APPROVED"),
     )
     out = approve(world, "charter")
-    assert out.message == "charter: честно одобрен (review/v1) — no-op"
+    assert out.message == "charter: honestly approved (review/v1) — no-op"
     assert [e["review_id"] for e in al.audit_events(world.state, key)] == ["11"]
     assert world.state.ops[key]["status"] == al.STATUS_COMPLETED
 
@@ -1546,7 +1556,7 @@ def test_pr_body_mirror_mismatch_invalidates(world: World, stand: Stand) -> None
         f"policy-activation: {ACT}", "policy-activation: x"
     )
     stand.approve_head(pr)
-    with pytest.raises(RuntimeError, match="тело PR: policy-activation"):
+    with pytest.raises(RuntimeError, match="PR body: policy-activation"):
         approve(world, "charter")
     assert world.state.ops[key]["status"] == al.STATUS_INVALIDATED
     assert world.forge.merge_calls == []
@@ -1583,6 +1593,6 @@ def test_reopen_stop_pr_without_approving_review_names_stop_procedure(
         n for n, r in world.forge.prs.items() if r["branch"].startswith("stop/")
     )
     assert f"stop-PR #{stop_pr}" in text and f"review-pr.sh {stop_pr}" in text
-    assert "затем повторите `--reopen charter`" in text
+    assert "then repeat `--reopen charter`" in text
     assert "finalize-PR" not in text and "--approve-node" not in text
     assert len(world.forge.merge_calls) == calls

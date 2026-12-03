@@ -164,7 +164,7 @@ def test_interrupted_repropose_creates_exactly_one_successor(world, stand, monke
 
 def test_unknown_request_refused(world, stand):
     """b4 (`repropose`): ключа нет в леджере — отказ, преемник не создаётся."""
-    with pytest.raises(RuntimeError, match="нет в леджере"):
+    with pytest.raises(RuntimeError, match="is not in the ledger"):
         _repropose(world, "approve-9-9-9")
 
 
@@ -174,7 +174,7 @@ def test_two_successors_refused(world, stand):
     key = first.request
     for other in ("approve-8-8-1", "approve-8-8-2"):
         world.state.ops[other] = {**world.state.ops[key], "predecessor": key}
-    with pytest.raises(RuntimeError, match="несколько преемников"):
+    with pytest.raises(RuntimeError, match="several successors"):
         al.successor_of(world.state, key)
 
 
@@ -186,7 +186,7 @@ def test_successor_refused_when_step_has_live_request(world, stand, monkeypatch)
     _level_three(world, stand, monkeypatch)
     stand.mode = "review"
     first = approve(world, "design")
-    with pytest.raises(RuntimeError, match="уже есть — продвиньте её"):
+    with pytest.raises(RuntimeError, match="already exists — advance it"):
         an.approve_node(
             world.state, world.ops, "acceptance", predecessor="approve-9-9-9"
         )
@@ -284,7 +284,7 @@ def test_unconfirmed_close_creates_no_successor(world, stand):
     """Закрытие PR предшественника не подтверждено — преемника нет; повтор доводит."""
     key = approve(world, "charter").request
     world.forge.close_confirms = False
-    with pytest.raises(RuntimeError, match="закрытие PR"):
+    with pytest.raises(RuntimeError, match="closing PR"):
         _repropose(world, key)
     assert al.successor_of(world.state, key) is None
     world.forge.close_confirms = True
@@ -301,7 +301,7 @@ def test_after_merge_step_refused(world, stand, step):
     if step == "await_finalize_merge":
         extra["finalize_pr"] = 999
     world.state.ops[key] = before = {**op, **extra}
-    with pytest.raises(RuntimeError, match="мерж candidate уже засчитан"):
+    with pytest.raises(RuntimeError, match="the candidate merge is already counted"):
         _repropose(world, key)
     assert world.state.ops[key] == before
     assert al.successor_of(world.state, key) is None
@@ -311,7 +311,7 @@ def test_after_merge_step_refused(world, stand, step):
 def test_unrecognized_status_refused(world, stand):
     key = approve(world, "charter").request
     world.state.ops[key] = {**world.state.ops[key], "status": "frozen"}
-    with pytest.raises(RuntimeError, match="не распознан"):
+    with pytest.raises(RuntimeError, match="is not recognised"):
         _repropose(world, key)
     assert al.successor_of(world.state, key) is None
 
@@ -322,7 +322,7 @@ def test_non_request_keys_refused(world, stand):
     world.state.ops[f"{al.AUDIT_PREFIX}{key}"] = {"status": al.STATUS_STARTED}
     wave = next(k for k in world.state.ops if k.startswith(al.WAVE_PREFIX))
     for other in (wave, f"{al.AUDIT_PREFIX}{key}"):
-        with pytest.raises(RuntimeError, match="нет в леджере"):
+        with pytest.raises(RuntimeError, match="is not in the ledger"):
             _repropose(world, other)
     assert world.state.ops[key]["status"] == al.STATUS_STARTED
 
@@ -333,7 +333,7 @@ def test_terminal_successor_refused(world, stand):
     assert succ is not None
     al.invalidate_request(world.state, succ, "проверка")
     before = set(world.state.ops)
-    with pytest.raises(RuntimeError, match=f"преемник {succ}"):
+    with pytest.raises(RuntimeError, match=f"successor {succ}"):
         _repropose(world, key)
     assert set(world.state.ops) == before
 
@@ -350,7 +350,7 @@ def test_repeat_advances_successor_not_new_one(world, stand):
 def test_approve_node_refuses_successor_over_live_node_request(world, stand):
     """`approve_node(predecessor=…)` не продвигает чужую живую заявку над узлом."""
     key = approve(world, "charter").request
-    with pytest.raises(RuntimeError, match="уже есть живая заявка"):
+    with pytest.raises(RuntimeError, match="already has a live request"):
         an.approve_node(world.state, world.ops, "charter", predecessor="approve-9-9-9")
     assert [al.request_key(*n) for n, _ in al.requests(world.state)] == [key]
     assert "predecessor" not in world.state.ops[key]
@@ -438,7 +438,7 @@ def test_source_successor_missing_nodes_refused(world, stand):
         "source_sha": "c" * 40,
         "candidate_pr": None,
     }
-    with pytest.raises(RuntimeError, match="разберите вручную"):
+    with pytest.raises(RuntimeError, match="resolve manually"):
         _repropose(world, key)
 
 
@@ -538,7 +538,7 @@ def test_foreign_live_request_of_the_step_still_refused(world, stand, monkeypatc
     world.forge.prs[pr]["state"] = "CLOSED"
     foreign = approve(world, "acceptance").request
     assert foreign != key
-    with pytest.raises(RuntimeError, match="уже есть — продвиньте её"):
+    with pytest.raises(RuntimeError, match="already exists — advance it"):
         _repropose(world, key)
     assert al.successor_of(world.state, key) is None
     assert world.state.ops[foreign]["nodes"] == ["acceptance"]
@@ -561,7 +561,7 @@ def test_merged_predecessor_with_accepted_delivery_refused(world, stand):
     stand.approve_head(pr)
     approve(world, "charter")  # агентская доставка, акт ещё не записан
     before = copy.deepcopy(world.state.ops[key])
-    with pytest.raises(RuntimeError, match="засчитывается .* `--approve-node`"):
+    with pytest.raises(RuntimeError, match="counts .* `--approve-node`"):
         _repropose(world, key)
     assert world.state.ops[key] == before
     assert world.state.ops[key]["status"] == al.STATUS_STARTED
@@ -605,7 +605,7 @@ def test_undecided_delivery_mode_unset_refused(world, stand, monkeypatch):
     key, _pr = _legacy_merged(world, stand)
     monkeypatch.setattr(act_node, "_require_successor_creatable", lambda *a: None)
     stand.mode_unset = "нет привязки"
-    with pytest.raises(RuntimeError, match="режим акта продукта .--repropose"):
+    with pytest.raises(RuntimeError, match="product act mode .--repropose"):
         _repropose(world, key)
     assert world.state.ops[key]["status"] == al.STATUS_STARTED
 
@@ -613,7 +613,7 @@ def test_undecided_delivery_mode_unset_refused(world, stand, monkeypatch):
 def test_merged_predecessor_outside_review_mode_refused(world, stand):
     key = _merged_ambiguous(world, stand)
     stand.mode = "merge"
-    with pytest.raises(RuntimeError, match="режим продукта сейчас — merge"):
+    with pytest.raises(RuntimeError, match="the product mode now is merge"):
         _repropose(world, key)
     assert world.state.ops[key]["status"] == al.STATUS_STARTED
 
@@ -623,7 +623,7 @@ def test_merged_predecessor_history_unreadable_refused(world, stand, monkeypatch
     monkeypatch.setattr(
         act_status, "load_history", lambda ops, state, base: Unavailable("сбой")
     )
-    with pytest.raises(RuntimeError, match="история заявок узлов: сбой"):
+    with pytest.raises(RuntimeError, match="node request history: сбой"):
         _repropose(world, key)
     assert world.state.ops[key]["status"] == al.STATUS_STARTED
 
@@ -631,7 +631,7 @@ def test_merged_predecessor_history_unreadable_refused(world, stand, monkeypatch
 def test_merged_predecessor_missing_from_history_refused(world, stand, monkeypatch):
     key = _merged_ambiguous(world, stand)
     monkeypatch.setattr(act_status, "load_history", lambda ops, state, base: ())
-    with pytest.raises(RuntimeError, match="доставки в истории"):
+    with pytest.raises(RuntimeError, match="has no delivery"):
         _repropose(world, key)
     assert world.state.ops[key]["status"] == al.STATUS_STARTED
 
@@ -663,7 +663,7 @@ def test_legacy_merged_accepted_refused(world, stand):
         LegacyAccepted,
     )
     before = copy.deepcopy(op)
-    with pytest.raises(RuntimeError, match="засчитывается .* `--approve-node`"):
+    with pytest.raises(RuntimeError, match="counts .* `--approve-node`"):
         _repropose(world, key)
     assert world.state.ops[key] == before
     assert world.forge.prs[pr]["state"] == "MERGED"
@@ -683,7 +683,7 @@ def test_legacy_merged_not_accepted_proceeds(world, stand, monkeypatch):
 def test_legacy_merged_outcome_unresolved_refused(world, stand, monkeypatch):
     key, _pr = _legacy_merged(world, stand)
     monkeypatch.setattr(an, "_legacy_outcome", lambda *a: an.LegacyHalt("сеть"))
-    with pytest.raises(RuntimeError, match="вердикт старого кода .*сеть"):
+    with pytest.raises(RuntimeError, match="verdict of the old code .*сеть"):
         _repropose(world, key)
     assert world.state.ops[key]["status"] == al.STATUS_STARTED
     assert al.successor_of(world.state, key) is None
@@ -703,7 +703,7 @@ def test_dirty_tree_refused_before_burial(world, stand):
     key = approve(world, "charter").request
     pr = world.state.ops[key]["candidate_pr"]
     (world.target / "stray.txt").write_text("след упавшего захода\n")
-    with pytest.raises(RuntimeError, match="грязный"):
+    with pytest.raises(RuntimeError, match="is dirty"):
         _repropose(world, key)
     _assert_untouched(world, key, pr)
 
@@ -720,7 +720,7 @@ def test_node_outside_active_dag_refused_before_burial(world, stand):
     key = approve(world, "charter").request
     pr = world.state.ops[key]["candidate_pr"]
     world.state.ops[key] = {**world.state.ops[key], "nodes": ["ghost"]}
-    with pytest.raises(RuntimeError, match="не входит в активный DAG"):
+    with pytest.raises(RuntimeError, match="is not in the active DAG"):
         _repropose(world, key)
     _assert_untouched(world, key, pr)
 
@@ -735,7 +735,7 @@ def test_upstream_not_ready_refused_before_burial(world, stand, monkeypatch):
     monkeypatch.setattr(
         act_status.Statuses, "of", lambda self, node: "not_approved:stopped:g1"
     )
-    with pytest.raises(RuntimeError, match="не одобрен"):
+    with pytest.raises(RuntimeError, match="is not approved"):
         _repropose(world, key)
     _assert_untouched(world, key, pr)
 
@@ -771,9 +771,9 @@ def test_merged_successor_with_missing_node_refused(world, stand, monkeypatch):
     stand.approve_head(spr)
     approve(world, "design")  # агентская доставка преемника
     assert world.forge.prs[spr]["state"] == "MERGED"
-    with pytest.raises(RuntimeError, match="уже не накапливает узлы .*acceptance"):
+    with pytest.raises(RuntimeError, match="no longer accumulates nodes .*acceptance"):
         _repropose(world, key)
-    with pytest.raises(RuntimeError, match=f"уже есть преемник {succ}"):
+    with pytest.raises(RuntimeError, match=f"already has a successor {succ}"):
         an.approve_node(world.state, world.ops, "acceptance", predecessor=key)
     succs = [k for k, op in world.state.ops.items() if op.get("predecessor") == key]
     assert succs == [succ]
@@ -795,7 +795,7 @@ def test_unmarked_merged_admitted_legacy_accepted_refused(world, stand):
     отказ (стенд: `request=None` → `legacy()` → `LegacyAccepted`)."""
     key, _pr = _legacy_merged(world, stand)
     stand.mode = "review"
-    with pytest.raises(RuntimeError, match="засчитывается"):
+    with pytest.raises(RuntimeError, match="counts .the act is there."):
         _repropose(world, key)
     assert world.state.ops[key]["status"] == al.STATUS_STARTED
     assert al.successor_of(world.state, key) is None
@@ -809,7 +809,7 @@ def test_unmarked_merged_trusted_context_unavailable_refused(world, stand, monke
     monkeypatch.setattr(
         act_status.Decider, "context", lambda self: Unavailable("журнал недоступен")
     )
-    with pytest.raises(RuntimeError, match="доверенный контекст: журнал недоступен"):
+    with pytest.raises(RuntimeError, match="trusted context: журнал недоступен"):
         _repropose(world, key)
     assert world.state.ops[key]["status"] == al.STATUS_STARTED
 
@@ -825,7 +825,9 @@ def test_unmarked_merged_unnamed_head_refused(world, stand, monkeypatch):
         return {**facts, "headRefOid": None} if number == pr else facts
 
     monkeypatch.setattr(world.ops, "pr_facts", headless)
-    with pytest.raises(RuntimeError, match=f"голова candidate-PR #{pr} не названа"):
+    with pytest.raises(
+        RuntimeError, match=f"the head of candidate-PR #{pr} is not named"
+    ):
         _repropose(world, key)
     assert world.state.ops[key]["status"] == al.STATUS_STARTED
 
@@ -859,7 +861,7 @@ def test_source_resume_refuses_successor(waves: World) -> None:
 
     sha = authored_branch(waves, 1, {"00-charter.md": _node_text("charter")})
     key = an.propose_from_source(waves.state, waves.ops, ["charter"], sha).request
-    with pytest.raises(RuntimeError, match="над теми же узлами уже есть"):
+    with pytest.raises(RuntimeError, match="over the same nodes already exists"):
         an.propose_from_source(
             waves.state, waves.ops, ["charter"], sha, predecessor="approve-9-9-9"
         )
@@ -899,7 +901,7 @@ def test_source_successor_does_not_join_live_step(waves: World) -> None:
         },
     )
     key = an.propose_from_source(waves.state, waves.ops, ["design"], sha).request
-    with pytest.raises(RuntimeError, match="уже есть — продвиньте её"):
+    with pytest.raises(RuntimeError, match="already exists — advance it"):
         an.propose_from_source(
             waves.state, waves.ops, ["acceptance"], sha, predecessor="approve-9-9-9"
         )
@@ -937,7 +939,7 @@ def test_cli_repropose_is_a_separate_action(tmp_path, monkeypatch, capsys, extra
     _completed_run(tmp_path, monkeypatch)
     with pytest.raises(SystemExit):
         tb.main(["--run-id", "r-repropose", "--repropose", "approve-1-0-1", *extra])
-    assert "--repropose — отдельное действие" in capsys.readouterr().err
+    assert "--repropose is a separate action" in capsys.readouterr().err
 
 
 def test_cli_repropose_with_approve_node_runs_neither(tmp_path, monkeypatch, capsys):
@@ -1011,4 +1013,4 @@ def test_cli_repropose_with_reason_refused(tmp_path, monkeypatch, capsys):
         tb.main(
             ["--run-id", "r-repropose", "--repropose", "approve-1-0-1", "--reason", "x"]
         )
-    assert "--reason осмыслен только" in capsys.readouterr().err
+    assert "--reason makes sense only" in capsys.readouterr().err
