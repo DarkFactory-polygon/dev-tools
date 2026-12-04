@@ -89,7 +89,7 @@ def test_review_wave_publishes_candidate_with_its_manifest(
     text = _show(world.target, f"{head}:{manifest_path(WS_ID, key)}")
     assert f"request_id: {key}" in text or key in text
     assert world.forge.reviews[pr][-1]["state"] == "APPROVED"  # edge-check
-    assert "approve этого PR" in world.forge.reviews[pr][-1]["body"]  # N-2
+    assert "approve of this PR" in world.forge.reviews[pr][-1]["body"]  # N-2
 
 
 def _tamper(world: World, key: str, path: str) -> None:
@@ -125,7 +125,7 @@ def test_review_wave_refuses_foreign_approvals_paths(
     key = _proposed(world)
     assert world.state.ops[key]["act"] == "review/v1"
     _tamper(world, key, path)
-    with pytest.raises(RuntimeError, match="вне поверхности"):
+    with pytest.raises(RuntimeError, match="outside the candidate surface"):
         pub.publish_wave(world.state, world.ops, key, _wave_records())
     assert world.forge.prs == {}
 
@@ -138,7 +138,7 @@ def test_legacy_request_may_not_carry_a_manifest(world: World, stand: Stand) -> 
     key = _proposed(world)
     assert world.state.ops[key].get("act") is None
     _tamper(world, key, manifest_path(WS_ID, key))
-    with pytest.raises(RuntimeError, match="вне поверхности"):
+    with pytest.raises(RuntimeError, match="outside the candidate surface"):
         pub.publish_wave(world.state, world.ops, key, _wave_records())
 
 
@@ -187,7 +187,8 @@ def test_review_candidate_pause_asks_for_approve_not_merge(
     assert world.state.status == act_node.WAITING_HUMAN_APPROVAL
     (where, body) = world.ops.comments[-1]
     assert where == pr and "approve" in body
-    assert "ждёт человеческого мержа" not in body and "мерж = акт" not in body
+    assert "waits for the human merge" not in body
+    assert "the merge = the act" not in body
 
 
 def test_resume_approve_agent_merge_then_finalize(
@@ -327,7 +328,7 @@ def test_resume_pr_facts_failure_is_stopped_review(
         got = exc
     assert not isinstance(got, BaseException) and got.status == "stopped_review"
     reason = (run_dir(world.state.run_id) / "stop-reason.txt").read_text()
-    assert "не прочитаны" in reason and next_wave == []
+    assert "were not read" in reason and next_wave == []
     assert world.state.ops[key]["status"] == al.STATUS_STARTED
 
 
@@ -341,10 +342,13 @@ def test_checklist_body_asks_review_v1_for_approve_not_merge() -> None:
     )
     review = pub.checklist_body(state, "h" * 40, _wave_records(), "review/v1")  # type: ignore[arg-type]
     legacy = pub.checklist_body(state, "h" * 40, _wave_records())  # type: ignore[arg-type]
-    assert "approve этого PR человеком из human_approvers" in review
-    assert "мерж candidate человеком" not in review
-    assert "подпись создаёт мерж candidate человеком из allowlist." in legacy
-    assert "approve этого PR" not in legacy
+    assert "an approve of this PR by a human from human_approvers" in review
+    assert "the merge of the candidate by a human" not in review
+    assert (
+        "the signature is created by the merge of the candidate by a human "
+        "from the allowlist." in legacy
+    )
+    assert "approve of this PR" not in legacy
 
 
 _PENDING_CHECK = [{"name": "test", "status": "IN_PROGRESS"}]

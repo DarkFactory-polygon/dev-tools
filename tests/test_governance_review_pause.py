@@ -119,7 +119,7 @@ def test_resume_refused_while_pause_not_passed(
     tmp_path: Path, runs_root, monkeypatch
 ) -> None:
     _, ops = _paused(tmp_path, monkeypatch, "r-rp-refuse")
-    with pytest.raises(ValueError, match="пауза просмотра не пройдена — dfl run"):
+    with pytest.raises(ValueError, match="the review pause is not passed — dfl run"):
         locked_runner.resume("r-rp-refuse", ops)
     assert rs.load("r-rp-refuse").status == runner.WAITING_OWNER_REVIEW
 
@@ -242,7 +242,7 @@ def test_spec_loop_does_not_autoresume_waiting_owner_review(
     with rl.run_lock(state.run_id) as lock:
         code = spec_loop._dispatch(state, ops, lock)
     assert code == 0 and resumed == []
-    assert "ждёт просмотра этапа: dfl run" in capsys.readouterr().out
+    assert "is waiting for the stage review: dfl run" in capsys.readouterr().out
 
 
 def test_spec_loop_resumes_after_pause_passed(
@@ -270,7 +270,7 @@ def test_spec_loop_report_state_names_review_pause(
     state, _ = _paused(tmp_path, monkeypatch, "r-rp-report")
     assert spec_loop._report_state(state) == 0
     out = capsys.readouterr().out
-    assert "ждёт просмотра этапа: dfl run" in out and "без скрытых" not in out
+    assert "is waiting for the stage review: dfl run" in out and "no hidden" not in out
 
 
 def test_dfl_outcome_line_is_plain_russian(

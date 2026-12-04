@@ -508,8 +508,8 @@ def test_deliver_writes_spec_and_opens_pr(tmp_path: Path) -> None:
     assert ("push_branch", "spec/WS-alpha-7-tasks") in ops.calls
     assert "draft" in ops.pr_body.lower()
     # Тело PR обещает ровно то, что PR делает: файлы бандла он не трогает.
-    assert "Файлы бандла этот PR не трогает" in ops.pr_body
-    assert "штамп" not in ops.pr_body
+    assert "This PR does not touch the bundle files" in ops.pr_body
+    assert "stamp" not in ops.pr_body
     # devtools#386: профиль едет тем же коммитом, тело PR называет команду
     # approve С профилем.
     profile_rel, profile_text = task_bridge.stage_profile(
@@ -629,7 +629,7 @@ def test_deliver_commits_s8_evidence_with_tasks(tmp_path: Path) -> None:
         )
     ]
     assert sum(call[0] == "create_draft_pr" for call in ops.calls) == 1
-    assert "отдельного evidence-PR нет" in ops.pr_body
+    assert "there is no separate evidence PR" in ops.pr_body
 
 
 def test_deliver_default_generated_at_has_utc_offset(tmp_path: Path) -> None:
@@ -1411,7 +1411,7 @@ def test_deliver_approve_opens_pr(tmp_path: Path, monkeypatch) -> None:
     assert commit[1] == ("spec/WS-alpha-7-tasks.md", "spec/profiles/workstream.yaml")
     assert ("push_branch", "spec/WS-alpha-7-tasks-approve") in ops.calls
     # Тело PR говорит то, что установлено, — не «записал spec-runner».
-    assert "совпадает с текущими байтами узла" in ops.pr_body
+    assert "matches the current bytes of the node" in ops.pr_body
 
 
 def test_deliver_approve_lays_missing_profile_and_names_next_step(
@@ -2957,7 +2957,9 @@ def test_dt_path_skips_merge_featureless(tmp_path: Path) -> None:
             ops=ops,
         )
     message = str(exc_info.value)
-    assert "single-owner" in message
+    assert message.startswith("decomposition: the DT graph is invalid:\n- ")
+    assert "single-owner violated — the checked_by target belongs to" in message
+    assert "нарушен single-owner" not in message
     assert "tests/test_shared.py" in message
     assert not any(c[0] == "ensure_branch" for c in ops.calls)
     assert (bundle / "30-decomposition.md").read_text() == DECOMPOSITION_SHARED_FILE_MD
@@ -9034,7 +9036,7 @@ def test_branch_delete_failure_is_visible_but_does_not_undo_delivery(
     assert "revision v3 (PR #408)" in out
     assert "the delete operation refused" in out
     assert f"the ref is still at {_REPLACED_HEAD[:7]}" in out
-    assert "delete it by hand" in out
+    assert "delete it manually" in out
 
 
 @pytest.mark.parametrize(
@@ -9118,7 +9120,7 @@ def test_branch_replaced_during_failed_delete_is_not_touched(
     assert f"({where}) is kept after a failed deletion" in out
     assert "it is now at ЧУЖОЙ-" in out
     assert "someone else's work is under the same name" in out
-    assert "delete it by hand" not in out
+    assert "delete it manually" not in out
 
 
 @pytest.mark.parametrize(
@@ -9829,8 +9831,8 @@ def test_supersede_names_a_done_task_whose_status_was_not_carried(
     saved = rs.load("r-recon").ops["tasks-deliver-v2"]
     assert saved["carry"]["lost_status"] == [[head, "✅ DONE", "changed"]]
     out = capsys.readouterr().out
-    assert f"{head}: была ✅ DONE" in out
-    assert f"{head}: была ✅ DONE" in ops.pr_body
+    assert f"{head}: was ✅ DONE" in out
+    assert f"{head}: was ✅ DONE" in ops.pr_body
 
 
 def test_carry_report_names_a_removed_task_separately() -> None:
@@ -9845,7 +9847,7 @@ def test_carry_report_names_a_removed_task_separately() -> None:
     head = _task_body(delivered, "TASK-002").split("\n", 1)[0].removeprefix("### ")
     assert report.lost_status == ((head, "✅ DONE", "removed"),)
     note = tb._lost_status_note([list(x) for x in report.lost_status])
-    assert "больше нет" in note and "восстановите" not in note
+    assert "no longer in the reissue" in note and "restore" not in note
 
 
 def test_carry_report_lists_no_loss_when_status_carried() -> None:

@@ -331,7 +331,7 @@ def _adopt_branch(state, branch: str, text: str) -> str | None:
         raise CloseError(
             f"branch {branch} on origin is not our commit (one commit on top of "
             f"origin/{base}, only {rel}, this text) — delete it "
-            f"(`git push origin --delete {branch}`) and run again"
+            f"(`git push origin --delete {branch}`) and retry"
         )
     return _resolved_sha(state.target_dir, branch, local)
 
@@ -354,7 +354,7 @@ def _close_stale(state, ops: Ops, run_id: str, key: str) -> None:
             and not other.get("acceptance")  # исход приёмки — PR уже не «устарел»
         ):
             ops.close_pr(
-                state.repo_slug, other["pr"], f"устарело: новое измерение {branch}"
+                state.repo_slug, other["pr"], f"outdated: new measurement {branch}"
             )
             _record(run_id, other_key, closed=True)
 
@@ -433,7 +433,7 @@ def _publish(state, ops: Ops, run_id: str, key: str, text: str, closure: str) ->
                 state.repo_slug,
                 branch,
                 f"criteria-close: {state.ws_id} — {closure}",
-                f"Файл закрытия воркстрима (срез 1 оракула). closure: {closure}.",
+                f"Workstream closure file (oracle slice 1). closure: {closure}.",
                 "criteria-close",
             )
         except (subprocess.CalledProcessError, OSError, RuntimeError) as exc:
@@ -722,7 +722,7 @@ def _advance(state, ops: Ops, run_id: str, key: str, bundle_pin: str) -> int:
         if st == "OPEN" and not ops.close_pr(
             state.repo_slug,
             e["slice1_pr"],
-            f"заменён предложением приёмки {p['branch']} (срез 2a)",
+            f"replaced by the acceptance proposal {p['branch']} (slice 2a)",
         ):
             # R4-m3: открытый PR среза 1 мог бы влить человек — конфликт с
             # предложением и head-moved; без подтверждённого закрытия — повтор
@@ -741,12 +741,12 @@ def _advance(state, ops: Ops, run_id: str, key: str, bundle_pin: str) -> int:
             state,
             ops,
             p["branch"],
-            f"criteria-close: {state.ws_id} — предложение приёмки",
-            "Предложение приёмки (срез 2a): status: proposed, снимок "
-            f"{p['policy']['source']}. Не нажимайте «Update branch»: новая "
-            "голова — rejected (head-moved), выход только --repropose (2b). "
-            "Пункт плана не отмечать [x] до штампа accepted: гейт красит "
-            "status: proposed.",
+            f"criteria-close: {state.ws_id} — acceptance proposal",
+            "Acceptance proposal (slice 2a): status: proposed, snapshot "
+            f"{p['policy']['source']}. Do not press 'Update branch': a new "
+            "head is rejected (head-moved), the only way out is --repropose "
+            "(2b). Do not mark the plan item [x] before the accepted stamp: "
+            "the gate turns red on status: proposed.",
             labels,
         )
         _record(run_id, key, pr=pr, branch=p["branch"])
@@ -771,8 +771,7 @@ def _advance(state, ops: Ops, run_id: str, key: str, bundle_pin: str) -> int:
         st, raw = _pr_state(ops, state.repo_slug, e["pr"])
         if st != "MERGED":
             print(
-                f"criteria-close: step refused — PR #{e['pr']} is not merged "
-                "yet; run again"
+                f"criteria-close: step refused — PR #{e['pr']} is not merged yet; retry"
             )
             return 2
     v = criteria_accept.predicate(
@@ -783,7 +782,7 @@ def _advance(state, ops: Ops, run_id: str, key: str, bundle_pin: str) -> int:
         print(f"criteria-close: acceptance {v.kind}: {v.reason}")
         return criteria_accept.EXIT_TERMINAL
     if v.kind != "stamping":
-        print(f"criteria-close: step refused — {v.reason}; run again")
+        print(f"criteria-close: step refused — {v.reason}; retry")
         return 2
     # Предикат вернул stamping только при установленных merged_by/merge_oid
     # (`_act`), а они взяты из этого же `merge_event(raw)` — не None.
@@ -831,7 +830,7 @@ def _check_and_accept(
     if check == "unavailable":
         print(
             "criteria-close: step refused — the closure file in default was not read; "
-            "run again"
+            "retry"
         )
         return 2
     return None
@@ -866,8 +865,8 @@ def _stamp(state, ops: Ops, run_id: str, key: str) -> int:
             state,
             ops,
             s["branch"],
-            f"criteria-close: {state.ws_id} — штамп accepted",
-            f"Штамп приёмки (срез 2a): предложение PR #{e['pr']}, мерж "
+            f"criteria-close: {state.ws_id} — accepted stamp",
+            f"Acceptance stamp (slice 2a): proposal PR #{e['pr']}, merge "
             f"{e['merge']['oid']}.",
             criteria_accept.LABEL,
         )
@@ -883,7 +882,7 @@ def _stamp(state, ops: Ops, run_id: str, key: str) -> int:
     if done is not None:
         return done
     print(
-        "criteria-close: the stamp in default does not match — run again: there "
+        "criteria-close: the stamp in default does not match — retry: there "
         "will be a new stamp-PR"
     )
     return 2
