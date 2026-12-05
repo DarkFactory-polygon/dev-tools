@@ -5,10 +5,10 @@ schema = "darkfactory-components/v1"
 # devtools рубит бриф при публикации, devtools#830). Сверяет
 # tools/check_discovery_pin.py в PR-гейте discovery-contract.
 [repos.discovery]
-url = "https://github.com/andrei-shtanakov/discovery.git"
+url = "https://github.com/DarkFactory-polygon/discovery.git"
 sha = "a8550b50c04ba79e2f4ac6d9d15f123cc414cd9a"
 
 [repos.spec-runner]
-url = "https://github.com/andrei-shtanakov/spec-runner.git"
+url = "https://github.com/DarkFactory-polygon/spec-runner.git"
 sha = "d586fbb683158922bfd20091b6d4ed58f4583bfa"
 tool = true

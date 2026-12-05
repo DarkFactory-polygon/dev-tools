@@ -133,7 +133,7 @@ Two traps met on a live installation:
 ## Installation
 
 ```sh
-git clone https://github.com/andrei-shtanakov/devtools ~/darkfactory/devtools \
+git clone https://github.com/DarkFactory-polygon/dev-tools ~/darkfactory/devtools \
   && sh ~/darkfactory/devtools/install.sh
 ```
 
@@ -823,7 +823,7 @@ dfl report --with-log  # the same, but the tail is from the call log, with the o
 
 `dfl report` prints the whole report and asks
 `Send to <repo> as a public issue? [y/N]`, where `<repo>` is the devtools you
-installed DarkFactory from (by this guide — `andrei-shtanakov/devtools`).
+installed DarkFactory from (by this guide — `DarkFactory-polygon/dev-tools`).
 Only `y` sends: the issue is opened **publicly** from your GitHub account
 (the `gh` profile from `accounts.human_gh_config_dir`). If the same failure
 is already filed and not closed, the question is "Add a comment to …?" — the
