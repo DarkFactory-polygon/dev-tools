@@ -4,8 +4,7 @@
 > polyrepo workspace and plans actions. It acts only **indirectly**: through PRs to other
 > repos and `tasks.md` specs for spec-runner. READ-ONLY towards neighbour repos — invariant
 > No. 1 in `CLAUDE.md`. The fleet's governance checkers live here (`check-plan-fields.py`,
-> `check-contract-drift.sh`, `check-agent-id-conformance.py`,
-> `check-graph-registry-drift.py`, `inbox.py`) and the `make` targets on top of them.
+> `check-contract-drift.sh`, `check-graph-registry-drift.py`, `inbox.py`) and the `make` targets on top of them.
 > Project overview and invariants — `CLAUDE.md`, `README.md`.
 >
 > The file was opened narrowly, for two items accepted by the owner (below). It is **not**

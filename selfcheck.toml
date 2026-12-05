@@ -191,10 +191,5 @@ reason = "гейт волн ре-вендора; запускает операт
 
 [[operator]]
 repo = "devtools"
-path = "discover_models.py"
-reason = "discovery моделей по ADR-ECO-003a; запускает оператор, README"
-
-[[operator]]
-repo = "devtools"
 path = "deploy/conductor/setup.sh"
 reason = "разовая установка conductor на VPS; запускает оператор (как deploy/r16/setup.sh)"
