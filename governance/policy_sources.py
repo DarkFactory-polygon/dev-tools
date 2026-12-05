@@ -29,8 +29,9 @@ from governance.merge_gate import Authority, Safety
 CONTRACT_DIR = (
     Path(__file__).resolve().parent.parent / "contracts" / "steward-actor-policy" / "v1"
 )
-# The declaration is a line of its own (optionally a list item); a sentence that
-# merely mentions it, e.g. in backticks, is not a declaration.
+# The declaration starts a line (optionally as a list item); words after it, such
+# as a scope note in parentheses, are allowed (see tests/conductor/test_debt_511.py).
+# A sentence that merely mentions it, e.g. in backticks or mid-line, is not one.
 _HUMAN_LINE = re.compile(r"(?m)^\s*[-*]?\s*(?:Merge:\s*human|Мерж:\s*человек)\b")
 
 

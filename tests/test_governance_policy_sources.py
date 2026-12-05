@@ -88,6 +88,8 @@ def test_repo_authority_reads_claude_md(tmp_path: Path) -> None:
         "- Merge: human",
         "* Merge: human",
         "  - Merge:  human",
+        "- Merge: human (all PRs except vendor waves)",
+        "- Мерж: человек (все PR, кроме вендор-волн)",
         "Мерж: человек",
         "- Мерж: человек",
     ],
