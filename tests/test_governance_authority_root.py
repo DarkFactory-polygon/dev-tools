@@ -294,28 +294,31 @@ def test_roadmap_is_authority_root() -> None:
     assert authority_root.touched(["roadmap.toml", "README.md"]) == ["roadmap.toml"]
 
 
-def test_ci_plan_fields_pin_matches_pyproject() -> None:
-    """m9-8: пин plan-fields в ci.yml (защищён) = пину в pyproject (правим)."""
+def test_plan_fields_comes_from_the_tree() -> None:
+    """devtools#3: plan-fields lives in packages/plan-fields; pyproject and the
+    closure_gate step in ci.yml (protected) both install it from there, and
+    nothing fetches it from the dispatcher repository any more."""
     import re
 
     root = Path(__file__).resolve().parent.parent
     ci_text = (root / ".github/workflows/ci.yml").read_text()
     py_text = (root / "pyproject.toml").read_text()
 
-    # Extract plan-fields rev from pyproject.toml, anchored on plan-fields key
-    py_match = re.search(
-        r'plan-fields\s*=\s*\{\s*git\s*=\s*"[^"]+",\s*rev\s*=\s*"([0-9a-f]{40})"',
+    assert re.search(
+        r'^plan-fields\s*=\s*\{\s*path\s*=\s*"packages/plan-fields"\s*\}',
         py_text,
+        re.MULTILINE,
+    ), "pyproject.toml must take plan-fields from packages/plan-fields"
+    assert "--with ./packages/plan-fields" in ci_text, (
+        "ci.yml closure_gate must install plan-fields from the tree"
     )
-    assert py_match, "plan-fields rev not found in pyproject.toml"
-    py_rev = py_match.group(1)
-
-    # Extract plan-fields SHA(s) from ci.yml, anchored on plan-fields package
-    ci_shas = set(
-        re.findall(r"plan-fields\s*@\s*git\+[^@]+dispatcher@([0-9a-f]{40})", ci_text)
+    assert "andrei-shtanakov/dispatcher" not in ci_text, (
+        "ci.yml still installs plan-fields from the dispatcher repo"
     )
-    assert ci_shas, "plan-fields pin not found in ci.yml"
-    assert ci_shas == {py_rev}, f"ci.yml pins {ci_shas} != pyproject.toml rev {py_rev}"
+    assert not re.search(r"plan-fields\s*@\s*git\+", ci_text), (
+        "ci.yml still installs plan-fields from a git URL"
+    )
+    assert (root / "packages/plan-fields/pyproject.toml").is_file()
 
 
 #: Сторонние в процессе гейта — замер Task 7b (dev-venv, `-I` пробa): yaml

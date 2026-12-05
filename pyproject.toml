@@ -1,4 +1,5 @@
-# Minimal uv project that exists ONLY to pin the shared `plan-fields` package
+# Minimal uv project that exists ONLY to install the `plan-fields` package
+# (packages/plan-fields, owned here since 2026-12-05, DF-003 / DF-021 D6)
 # for `check-plan-fields.py` (ADR-ECO-005 PF-7). The other devtools scripts are
 # stdlib / Python 3.11 and do NOT use this env — only `make plan-check` does,
 # through `uv run --frozen`.
@@ -17,10 +18,10 @@ package = false
 default-groups = ["dev", "conductor"]
 
 [tool.uv.sources]
-# Pinned to an IMMUTABLE dispatcher commit, fetched by git — never a
-# workspace-relative path, so the pin is reproducible and does not follow a
-# sibling checkout. Bump deliberately in its own PR.
-plan-fields = { git = "https://github.com/andrei-shtanakov/dispatcher", rev = "f7f2cbcbbffc8d83870848317228c0a3487780ec", subdirectory = "packages/plan-fields" }
+# The package lives in this repository (moved from dispatcher@f7f2cbc,
+# devtools#3); a non-editable path source inside the tree, never a sibling
+# checkout.
+plan-fields = { path = "packages/plan-fields" }
 steward = { git = "https://github.com/andrei-shtanakov/steward", rev = "68f46a9b2e5cfe9ecd1f09524e986c3f687f4155" }
 
 [dependency-groups]

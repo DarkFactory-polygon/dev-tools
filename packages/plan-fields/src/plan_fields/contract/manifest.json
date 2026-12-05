@@ -1,0 +1,185 @@
+{
+  "contract": "plan-fields",
+  "contract_version": 3,
+  "schema_id": "urn:ecosystem:plan-fields:v3:schema",
+  "surface_note": "sha256 of every frozen contract file consumers vendor; excludes drift-control meta (manifest.json, drift-control.md) and vendor-only PINNED.txt. depends.json is part of the surface: it pins the epics/v1 delegation. See drift-control.md.",
+  "tree_sha256": "0103c8e126f74d7e305a418200e161c5913dba9b373c98e30a1d6c1fe7ea4995",
+  "surface": [
+    {
+      "path": "README.md",
+      "sha256": "509964a074942255e17d6037fb743e83bd8354a094b87b21e048026e6c67caa3"
+    },
+    {
+      "path": "depends.json",
+      "sha256": "11470c4dc2191384520afab84758f7e003b717ffe175b57cd24f5f23fc5a4e7b"
+    },
+    {
+      "path": "diagnostics.yaml",
+      "sha256": "a7c578b706ee41ec318f568701df9133a0a37586f38a02afccbbc6b6cf40f849"
+    },
+    {
+      "path": "fixtures/README.md",
+      "sha256": "9e21ca8f62b7ece16d64d402add5cebdbdea2daf4f5fa3027d3fb3ff629c7c40"
+    },
+    {
+      "path": "fixtures/invalid/ambiguous-legacy-ref.expected.json",
+      "sha256": "5a9a687193626a421c8ee43d76ae047a76b57bfaee46a165020eb37b98acf624"
+    },
+    {
+      "path": "fixtures/invalid/ambiguous-legacy-ref.md",
+      "sha256": "7242d452124abf07ec658be0ef87eae61f3c40ebdb67d1b98ed5907dbe292470"
+    },
+    {
+      "path": "fixtures/invalid/dag-name-mismatch.expected.json",
+      "sha256": "f9464b2589656da8e09cea760aa4659a1ae6a661eb13cf8b9b0a7445f0abfe82"
+    },
+    {
+      "path": "fixtures/invalid/dag-name-mismatch.md",
+      "sha256": "b0310667bede779638f7143fce21158978556497266be5ccf744af486d5d5dd4"
+    },
+    {
+      "path": "fixtures/invalid/dag-quoted.expected.json",
+      "sha256": "dd26d02f2ff49933afbccb9073010e4ba16922de747f0e847280963b2368e75d"
+    },
+    {
+      "path": "fixtures/invalid/dag-quoted.md",
+      "sha256": "45702fb515e18388ff9b0e4c2985f5399a4b07b7ea260e72474556354f9eb292"
+    },
+    {
+      "path": "fixtures/invalid/dag-traversal.expected.json",
+      "sha256": "2e7da52755fc3b749a0e3ff41a2952336a854c05f4564ece253f943a21779648"
+    },
+    {
+      "path": "fixtures/invalid/dag-traversal.md",
+      "sha256": "917624e7f40a0e1dd46a690dcd762c6c6fac3686a49e7167045cae521c7380fa"
+    },
+    {
+      "path": "fixtures/invalid/dag-without-id.expected.json",
+      "sha256": "1915b085c5617c61de66f7a82150d3fa3f7d0b3639e1709866fefab435708f11"
+    },
+    {
+      "path": "fixtures/invalid/dag-without-id.md",
+      "sha256": "7b83fbc1fade10136999643cc86201e8fceef15aa0dc1d229f9a06935759ad88"
+    },
+    {
+      "path": "fixtures/invalid/dangling-id.expected.json",
+      "sha256": "15db48c8b7cb71607fe6e2d7a159f4f44b288a586f32a25670178853f235b175"
+    },
+    {
+      "path": "fixtures/invalid/dangling-id.md",
+      "sha256": "8a960d2b6602a16efad3ab3846836bb9f17a667c098a3c50316ffcfd3aac43a2"
+    },
+    {
+      "path": "fixtures/invalid/duplicate-id.expected.json",
+      "sha256": "861b26497d5f227c3be7f845fc9db99c64cdecd21ca3d3fa67dad385536f8f5e"
+    },
+    {
+      "path": "fixtures/invalid/duplicate-id.md",
+      "sha256": "90d39ba3e73ebe56e6e84219e08936062d5c0ec3cb39e8f2314806a09d152cbb"
+    },
+    {
+      "path": "fixtures/invalid/epic-grammar.expected.json",
+      "sha256": "9ed06dbab44127d56245028e82216d8057b14e490b6dd2e1c3bb58885dbe49ae"
+    },
+    {
+      "path": "fixtures/invalid/epic-grammar.md",
+      "sha256": "9d72d5429aecc965f356b7aa0ef0343765c5012f8d198ab3c6bb85dc376143d5"
+    },
+    {
+      "path": "fixtures/invalid/epic-multiple.expected.json",
+      "sha256": "1c6fafa38f9df86e963f35ebf208ab97f8f7b82a2d1986801ac189ed74a5a011"
+    },
+    {
+      "path": "fixtures/invalid/epic-multiple.md",
+      "sha256": "bbcb3d1a0abdb66719dc2ed039eb02b1253e8ff21fd8e2f4ca83947259580a0d"
+    },
+    {
+      "path": "fixtures/invalid/missing-id.expected.json",
+      "sha256": "1915b085c5617c61de66f7a82150d3fa3f7d0b3639e1709866fefab435708f11"
+    },
+    {
+      "path": "fixtures/invalid/missing-id.md",
+      "sha256": "a9aff2b8e816745380f2f997c56928cb9373ed8a5a21ae971de6449cb3769a59"
+    },
+    {
+      "path": "fixtures/invalid/reused-id/context.json",
+      "sha256": "c41f454554c02b3123b47b6887af38ea7cd5a5ab39abf3bcd98db6f0f260b99e"
+    },
+    {
+      "path": "fixtures/invalid/reused-id/current.md",
+      "sha256": "fa36248f63f42db262f8976861d1caea5bc5b52c89606f77c6ba84f1a0b270af"
+    },
+    {
+      "path": "fixtures/invalid/reused-id/expected.json",
+      "sha256": "ce385e23f7a43d4fb259e3d97f4863ad2ef17bac6ebc613b9ecc21264fb7e7c5"
+    },
+    {
+      "path": "fixtures/invalid/reused-id/previous.md",
+      "sha256": "c2a8a47b83d523f0deb015ad0de239ea2f8edc38a8bb618745debd768e9e3251"
+    },
+    {
+      "path": "fixtures/valid/basic.expected.json",
+      "sha256": "19575ade8d99ccb183401beab96dcdc0b8ba9f1d2bbe92e035215fa35746220d"
+    },
+    {
+      "path": "fixtures/valid/basic.md",
+      "sha256": "bf559c99100a6e734c815e2c3ae822acc6855cbe9719b8dc8edb71890c1501e8"
+    },
+    {
+      "path": "fixtures/valid/dag-continuation-invisible.expected.json",
+      "sha256": "16140a81ae30c5be3e9b493ccfebe99f1a1c50e834168bfec464dc1ba9228dc3"
+    },
+    {
+      "path": "fixtures/valid/dag-continuation-invisible.md",
+      "sha256": "34dc30ed27086f39c116005161d7b22af070da2db462ae4a242c4753afdc7fca"
+    },
+    {
+      "path": "fixtures/valid/dag-id-stem-agreement.expected.json",
+      "sha256": "b74e082ebd99c2ff9cb9412c754c2b8aa156236473f5f37484641d3459abf967"
+    },
+    {
+      "path": "fixtures/valid/dag-id-stem-agreement.md",
+      "sha256": "71e86ef264e4d3200939ffaf5321339762e7885d9f69d390c70ed23920ab8550"
+    },
+    {
+      "path": "fixtures/valid/dag-registered.expected.json",
+      "sha256": "cd0fa5b25413f42fd80a13851b17c5a32c750059ad932c08ea2c89fd72d65444"
+    },
+    {
+      "path": "fixtures/valid/dag-registered.md",
+      "sha256": "223c98bdcb9cc069aedcf2c5f163f38420b2a4af9301a9e6313fbf212ce5c832"
+    },
+    {
+      "path": "fixtures/valid/epic-tagged.expected.json",
+      "sha256": "2480325a28963faf2546f4e84da13f1bf74f508d4eee20a0f11782ad0ffa86a2"
+    },
+    {
+      "path": "fixtures/valid/epic-tagged.md",
+      "sha256": "f2776f0541c3d982499720df800d2c9948582e4db51bc9347640ecf8126955b3"
+    },
+    {
+      "path": "fixtures/valid/tombstone.expected.json",
+      "sha256": "8062e4fbbf043e6d7486667f1850c1e5cbe21e8515df8f920577d77b52381db5"
+    },
+    {
+      "path": "fixtures/valid/tombstone.md",
+      "sha256": "92712f8a106284923893c76d344c03ab1ce49c25090d1a95c6c7bfd0f5ed5dae"
+    },
+    {
+      "path": "fixtures/valid/typed-owner.expected.json",
+      "sha256": "b2fd17796357e217f295b0d448b41a4894e77403da1ea3122e51ce487276c2d7"
+    },
+    {
+      "path": "fixtures/valid/typed-owner.md",
+      "sha256": "4b394cfe1d6b08f9b967beba5cc7c4a7c8c8f37365d8a7bfe06ec67c3a662915"
+    },
+    {
+      "path": "rules.yaml",
+      "sha256": "22ca23ae54129a40292695a9e79939474103368b1b6e8e7b736a71ac96a506bd"
+    },
+    {
+      "path": "schema.json",
+      "sha256": "5a7ce25bbb7ff40368851993e5454ffc5a3aabf92d9ea2f97093ed987c084bfd"
+    }
+  ]
+}
