@@ -36,9 +36,7 @@ from pathlib import Path
 
 try:
     import tomllib
-except (
-    ModuleNotFoundError
-):  # 3.10 fallback (pip install tomli)
+except ModuleNotFoundError:  # 3.10 fallback (pip install tomli)
     import tomli as tomllib
 
 REQUIRED = (
