@@ -1,6 +1,6 @@
 # plan-fields
 
-Offline parser + validator for the **plan-fields v2** contract (ADR-ECO-005a).
+Offline parser + validator for the **plan-fields v3** contract (ADR-ECO-005a, ADR-ECO-010).
 
 Standalone by design: it does not import any application. The package lives in
 `dev-tools` (moved from `dispatcher@f7f2cbc` on 2026-12-05, devtools#3), and the

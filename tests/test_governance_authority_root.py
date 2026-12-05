@@ -312,7 +312,12 @@ def test_plan_fields_comes_from_the_tree() -> None:
     assert "--with ./packages/plan-fields" in ci_text, (
         "ci.yml closure_gate must install plan-fields from the tree"
     )
-    assert "dispatcher" not in ci_text, "ci.yml still names the dispatcher repo"
+    assert "andrei-shtanakov/dispatcher" not in ci_text, (
+        "ci.yml still installs plan-fields from the dispatcher repo"
+    )
+    assert not re.search(r"plan-fields\s*@\s*git\+", ci_text), (
+        "ci.yml still installs plan-fields from a git URL"
+    )
     assert (root / "packages/plan-fields/pyproject.toml").is_file()
 
 

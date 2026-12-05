@@ -42,7 +42,7 @@ cd packages/plan-fields
 uv build                                   # -> dist/plan_fields-*.whl (+ sdist)
 uv venv /tmp/pf-smoke
 uv pip install --python /tmp/pf-smoke dist/*.whl
-/tmp/pf-smoke/bin/plan-fields conformance  # -> 7/7 fixtures conform
+/tmp/pf-smoke/bin/plan-fields conformance  # -> 18/18 fixtures conform
 ```
 
 The `plan-fields` step of the `dev-tools` CI runs the unit tests and this
