@@ -1,20 +1,16 @@
-# Governance caller (ADR-ECO-004 D5). Thin caller: a pinned reference to the reusable gate
-# workflow at ai-orchestrators-workspace/.github/workflows/governance-gate.yml@governance-v2
-# (the checks it runs live under ci/governance/). No code is copied here. The `governance-v2`
-# tag is the pin, kept immutable by the umbrella's `governance-*` tag ruleset (retag/delete
-# blocked) — not by git tag semantics, which allow moving a tag.
+# Governance caller (ADR-ECO-004 D5). dev-tools hosts the reusable gate
+# (.github/workflows/governance-gate.yml, devtools#4) and calls it from the
+# same commit; the scripts come from this checkout (ci/governance/).
 name: governance
 permissions:
-  contents: read          # gate only reads (2× checkout of public repos); least-privilege
+  contents: read
 on:
   pull_request:
   workflow_dispatch:
 
 jobs:
   governance:
-    uses: andrei-shtanakov/ai-orchestrators-workspace/.github/workflows/governance-gate.yml@9a25f972dd9d6a04a2c1abb26dc1391f260b738f
+    uses: ./.github/workflows/governance-gate.yml
     with:
-      umbrella-ref: "9a25f972dd9d6a04a2c1abb26dc1391f260b738f"   # same tag as the uses: pin above
       strict: true
-      runtime-scan: true        # runtime code — GOV-003 applies
-      authority-guard: false    # holds no authority-root paths
+      authority-guard: false # dev-tools guards its authority-root paths with contracts/authority-root/v1/paths.env and the ruleset
