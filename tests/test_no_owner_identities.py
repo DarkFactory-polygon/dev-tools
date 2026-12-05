@@ -52,21 +52,9 @@ EXCLUDED_FILES: dict[str, list[tuple[str, str]]] = {
             "ISSUE_CONSOLE_OWNER по умолчанию; файл неприкосновенен",
         ),
     ],
-    "inbox.py": [
-        (
-            '"andrei-shtanakov"',
-            "DEFAULT_OWNER — инструмент флота инстанса владельца, не конвейер",
-        )
-    ],
     "r16_runner.py": [
         ("andrei-shtanakov/prograph-vault", "задача VPS владельца (R16), не конвейер"),
         ("the ai-prosto profile", "докстринги инструмента R16 владельца"),
-    ],
-    "tools/check_discovery_vendor.py": [
-        ("andrei-shtanakov/discovery-toolkit", "апстрим вендоринга владельца")
-    ],
-    "tools/check_discovery_approval_vendor.py": [
-        ("andrei-shtanakov/discovery", "апстрим вендоринга владельца")
     ],
     "tools/gen_discovery_approval_fixture.py": [
         (

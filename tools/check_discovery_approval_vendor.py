@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import check_discovery_vendor as base  # noqa: E402
 
-REPO = "andrei-shtanakov/discovery"
+REPO = "DarkFactory-polygon/discovery"
 #: Manifest key → path inside upstream discovery.
 UPSTREAM_PATH = {
     "approval.py": "src/discovery/approval.py",

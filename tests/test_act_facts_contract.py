@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 CONTRACT = ROOT / "contracts/approval-facts/v3"
 VECTORS = CONTRACT / "vectors"
 TOP_FILES = {"MANIFEST.json", "README.md", "SCHEMA.json", "PINNED.txt"}
-UPSTREAM = "andrei-shtanakov/steward"
+UPSTREAM = "DarkFactory-polygon/steward"
 
 
 def _pinned() -> dict[str, str]:

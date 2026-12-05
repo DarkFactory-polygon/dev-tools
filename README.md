@@ -157,7 +157,7 @@ copies, keep one fresh one.
 **Install.**
 
 ```sh
-git clone https://github.com/andrei-shtanakov/devtools ~/darkfactory/devtools \
+git clone https://github.com/DarkFactory-polygon/dev-tools ~/darkfactory/devtools \
   && sh ~/darkfactory/devtools/install.sh   # options: --login <github-login> --yes
 ```
 
@@ -211,6 +211,15 @@ it moves the components to their new pins and rewrites `dfl`, never the
 config. It refuses while a run is unfinished (finish it with `dfl run` or
 `dfl abandon`), on local changes in a component clone, or on an unexpected
 branch or `origin`.
+
+**Installed before the move to `DarkFactory-polygon`** (December 2026)? Point
+the three clones at the new addresses once, then update as above:
+
+```sh
+git -C ~/darkfactory/devtools remote set-url origin https://github.com/DarkFactory-polygon/dev-tools
+git -C ~/darkfactory/discovery remote set-url origin https://github.com/DarkFactory-polygon/discovery.git
+git -C ~/darkfactory/spec-runner remote set-url origin https://github.com/DarkFactory-polygon/spec-runner.git
+```
 
 ## 1. Repositories in the pipeline
 

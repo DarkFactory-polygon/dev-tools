@@ -1,4 +1,4 @@
-upstream: git@github.com:andrei-shtanakov/discovery-toolkit.git
+upstream: git@github.com:DarkFactory-polygon/discovery-toolkit.git
 commit: c09b1240986f337b56c83908311bb7a558a10d22
 
 DISCOVERY-BRIEF-CONTRACT.md 7d68cd157387f6b73a18ece44819b69048e79ed00000ae726c93847895dbaa79

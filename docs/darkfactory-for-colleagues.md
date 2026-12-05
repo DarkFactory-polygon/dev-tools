@@ -87,7 +87,7 @@ claude             # при первом запуске предложит во�
 ## Установка
 
 ```sh
-git clone https://github.com/andrei-shtanakov/devtools ~/darkfactory/devtools \
+git clone https://github.com/DarkFactory-polygon/dev-tools ~/darkfactory/devtools \
   && sh ~/darkfactory/devtools/install.sh
 ```
 
@@ -723,7 +723,7 @@ dfl report --with-log  # то же, но хвост — из лога вызов
 
 `dfl report` печатает отчёт целиком и спрашивает
 `Отправить в <репо> как публичное issue? [y/N]`, где `<репо>` — devtools, из
-которого вы ставили DarkFactory (по этой памятке — `andrei-shtanakov/devtools`).
+которого вы ставили DarkFactory (по этой памятке — `DarkFactory-polygon/dev-tools`).
 Только `y` отправляет: issue открывается **публично** от вашей учётки GitHub (профиль `gh`
 из `accounts.human_gh_config_dir`). Если такой же сбой уже заведён и не закрыт,
 вопрос будет «Добавить комментарий к …?» — повтор уходит туда, а не новым issue.

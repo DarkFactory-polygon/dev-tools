@@ -51,7 +51,7 @@ except ImportError:  # pragma: no cover - exercised by humans, not the suite
     # исходный ImportError — шум: причина и лекарство уже в сообщении выше
     raise SystemExit(2) from None
 
-DEFAULT_OWNER = "andrei-shtanakov"
+DEFAULT_OWNER = "DarkFactory-polygon"
 LABEL = "inbox"
 # GitHub's search API returns at most 1000 results for any query; `gh` paginates
 # up to `--limit`, so this is the ceiling of what can be asked for, not a page

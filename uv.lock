@@ -266,7 +266,7 @@ dev = [
 ]
 governance = [
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.8" },
-    { name = "steward", git = "https://github.com/andrei-shtanakov/steward?rev=68f46a9b2e5cfe9ecd1f09524e986c3f687f4155" },
+    { name = "steward", git = "https://github.com/DarkFactory-polygon/steward?rev=68f46a9b2e5cfe9ecd1f09524e986c3f687f4155" },
     { name = "textual", specifier = ">=1" },
 ]
 selfcheck = [
@@ -739,7 +739,7 @@ wheels = [
 [[package]]
 name = "steward"
 version = "0.2.0"
-source = { git = "https://github.com/andrei-shtanakov/steward?rev=68f46a9b2e5cfe9ecd1f09524e986c3f687f4155#68f46a9b2e5cfe9ecd1f09524e986c3f687f4155" }
+source = { git = "https://github.com/DarkFactory-polygon/steward?rev=68f46a9b2e5cfe9ecd1f09524e986c3f687f4155#68f46a9b2e5cfe9ecd1f09524e986c3f687f4155" }
 dependencies = [
     { name = "jsonschema" },
     { name = "pyyaml" },

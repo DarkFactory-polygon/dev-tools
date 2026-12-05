@@ -22,7 +22,7 @@ default-groups = ["dev", "conductor"]
 # devtools#3); a non-editable path source inside the tree, never a sibling
 # checkout.
 plan-fields = { path = "packages/plan-fields" }
-steward = { git = "https://github.com/andrei-shtanakov/steward", rev = "68f46a9b2e5cfe9ecd1f09524e986c3f687f4155" }
+steward = { git = "https://github.com/DarkFactory-polygon/steward", rev = "68f46a9b2e5cfe9ecd1f09524e986c3f687f4155" }
 
 [dependency-groups]
 dev = [
