@@ -69,3 +69,9 @@ def test_codex_dir_is_matched_by_prefix_not_by_name() -> None:
     assert matches(".github/codex/whatever-lands-here.yaml", DEFAULT_GLOBS)
     # Но не любой каталог с таким именем в произвольном месте дерева.
     assert not matches("docs/codex/notes.md", DEFAULT_GLOBS)
+
+
+def test_root_level_paths_are_matched() -> None:
+    """`**/x` must also catch `x` at the repository root (review on #12)."""
+    for path in ["governance.yaml", "rulesets/main.json", "required-check-defs/a.yml"]:
+        assert matches(path, DEFAULT_GLOBS), path

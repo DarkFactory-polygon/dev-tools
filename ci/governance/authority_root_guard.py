@@ -68,10 +68,18 @@ def changed_files(repo: Path, base: str) -> list[str] | None:
     return [ln for ln in r.stdout.splitlines() if ln.strip()]
 
 
+def _variants(glob: str) -> list[str]:
+    """`glob`, the same glob under any directory, and — for a `**/` prefix —
+    the same glob at the repository root: `fnmatch` has no `**`, so
+    `**/governance.yaml` alone would never match a root-level file."""
+    out = [glob, f"**/{glob}"]
+    if glob.startswith("**/"):
+        out.append(glob[3:])
+    return out
+
+
 def matches(path: str, globs: list[str]) -> bool:
-    return any(
-        fnmatch.fnmatch(path, g) or fnmatch.fnmatch(path, f"**/{g}") for g in globs
-    )
+    return any(fnmatch.fnmatch(path, v) for g in globs for v in _variants(g))
 
 
 def main() -> int:
