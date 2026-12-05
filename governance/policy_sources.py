@@ -3,7 +3,8 @@
 Ось 1 (requested authority, ADR-ECO-011): экосистемный конфиг флота ещё не
 существует (его схему фиксирует арка issue-runner) — по переходному правилу
 ECO-011 отсутствие объявления читается как дефолт "agent". Репо-уровень —
-строка «Мерж: человек» в CLAUDE.md целевого репо. Прогон может только
+строка «Merge: human» (или «Мерж: человек») в CLAUDE.md целевого репо.
+Прогон может только
 ужесточить (run_override).
 
 Ось 2 (safety, steward): вендоренная пинованная копия среза approval-policy
@@ -28,7 +29,9 @@ from governance.merge_gate import Authority, Safety
 CONTRACT_DIR = (
     Path(__file__).resolve().parent.parent / "contracts" / "steward-actor-policy" / "v1"
 )
-_HUMAN_LINE = re.compile(r"(?m)^\s*[-*]?\s*Мерж:\s*человек\b")
+# The declaration is a line of its own (optionally a list item); a sentence that
+# merely mentions it, e.g. in backticks, is not a declaration.
+_HUMAN_LINE = re.compile(r"(?m)^\s*[-*]?\s*(?:Merge:\s*human|Мерж:\s*человек)\b")
 
 
 def load_safety(actor: str | None = None) -> Safety:
@@ -65,7 +68,7 @@ def load_safety(actor: str | None = None) -> Safety:
 
 
 def repo_authority(target_dir: Path) -> str | None:
-    """«Мерж: человек» в CLAUDE.md целевого репо -> human; иначе None."""
+    """«Merge: human» / «Мерж: человек» в CLAUDE.md целевого репо -> human; иначе None."""
     claude = Path(target_dir) / "CLAUDE.md"
     try:
         text = claude.read_text(encoding="utf-8")
