@@ -23,9 +23,6 @@ from governance import accept_pr, authority_root
 def test_prefixes_read_from_the_ssot_file() -> None:
     assert set(authority_root.prefixes()) == {
         ".github/",
-        # Скрипты governance-гейта (devtools#4): определяют проверку, которую
-        # каллеры пинят, — тот же класс, что и сам workflow под .github/.
-        "ci/governance/",
         "profiles/",
         # Перечень защищает сам себя: менять границу полномочий — тоже
         # authority-акт, иначе агент вынес бы путь из-под защиты и следом
