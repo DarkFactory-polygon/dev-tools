@@ -49,7 +49,7 @@ item waits on delivered work, or `--strict` and any warning. Nothing is written.
 
 Usage (via uv, so the pinned package resolves):
     make plan-check
-    uv run --frozen python check-plan-fields.py --root .. --manifest <manifest.toml>
+    uv run --frozen python check-plan-fields.py --root ..   # manifest: next to this script
     uv run --frozen python check-plan-fields.py --selftest   # policy self-check
 """
 
@@ -93,8 +93,7 @@ except ImportError:  # pragma: no cover - exercised by humans, not the suite
         "check-plan-fields.py needs the 'plan-fields' package (Python >=3.12).\n"
         "Run it through uv so the pinned dependency resolves:\n"
         "    make plan-check\n"
-        "    uv run --frozen python check-plan-fields.py --root .. "
-        "--manifest release-manifest.toml\n"
+        "    uv run --frozen python check-plan-fields.py --root ..\n"
         "The other devtools scripts stay stdlib/Python 3.11; only this one moved "
         "(ADR-ECO-005 PF-7).\n"
     )
@@ -965,7 +964,11 @@ def _selftest() -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", default=None, help="workspace root")
-    parser.add_argument("--manifest", default=None, help="repository set manifest (default: release-manifest.toml next to this script)")
+    parser.add_argument(
+        "--manifest",
+        default=None,
+        help="repository set manifest (default: release-manifest.toml next to this script)",
+    )
     parser.add_argument(
         "--strict", action="store_true", help="treat warnings as failures"
     )
