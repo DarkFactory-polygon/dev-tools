@@ -21,6 +21,7 @@ EXAMPLE = ROOT / "templates" / "darkfactory" / "config.strict.example.toml"
 #: Каталоги вне охвата стража (префиксы путей) и причина у каждого.
 EXCLUDED_PREFIXES = {
     "tests/": "тесты держат значения владельца в данных (df_config_fixture)",
+    "packages/plan-fields/tests/": "тесты пакета plan-fields: учётки — данные разбора @owner",
     "docs/": "документация и evidence",
     "df/": "установщик: учётки ролей/владельца — его собственная модель",
     "contracts/steward-actor-policy/": "вендоренный контракт steward",

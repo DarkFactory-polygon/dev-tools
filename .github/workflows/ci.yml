@@ -41,6 +41,10 @@ jobs:
         env:
           GOVERNANCE_REQUIRED: "1"
       - run: make plan-check-selftest
+      # plan-fields lives in the tree (devtools#3): its own tests and the
+      # contract conformance run here (devtools#3).
+      - run: uv run --frozen pytest -q -c packages/plan-fields/pyproject.toml --rootdir packages/plan-fields packages/plan-fields/tests
+      - run: uv run --frozen plan-fields conformance
       - run: uv sync --frozen --group selfcheck
       # ruff по набору из pyproject ([tool.ruff.lint], devtools#461 ступень 1)
       - run: uv run --frozen --group selfcheck ruff check .
@@ -72,7 +76,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         # Изолированный процесс гейта (ревью кругов 7–8): окружение — stdlib +
-        # pyyaml + plan-fields, версии закреплены ЗДЕСЬ (защищённый путь),
+        # pyyaml + plan-fields (in-tree packages/plan-fields, devtools#3), версии закреплены ЗДЕСЬ (защищённый путь),
         # а не pyproject/uv.lock репо; `python -I` — без env, user site и cwd в
         # sys.path; корень репо — в конец sys.path (модуль в корне не затеняет
         # stdlib). Замыкание модулей в этой форме проверяет инвариант
@@ -94,7 +98,7 @@ jobs:
         run: >
           uv run --no-config --isolated --no-project --python 3.12
           --with pyyaml==6.0.3
-          --with "plan-fields @ git+https://github.com/andrei-shtanakov/dispatcher@f7f2cbcbbffc8d83870848317228c0a3487780ec#subdirectory=packages/plan-fields"
+          --with ./packages/plan-fields
           python -I -X pycache_prefix="$RUNNER_TEMP/pyc" -c "import runpy, sys;
           sys.path.append('.'); sys.argv = ['closure_gate', '--repo', '.'];
           runpy.run_module('governance.closure_gate', run_name='__main__')"

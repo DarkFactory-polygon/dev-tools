@@ -1,0 +1,141 @@
+# plan-fields v3 — diagnostic code registry.
+#
+# This registry describes POLICY, not per-instance outcome:
+#   * default_severity — the severity a fresh occurrence starts at.
+#   * scope            — intra_repo (provable from one repo) | cross_repo (needs >=1 other).
+#   * escalation       — when a still-present diagnostic hardens:
+#       immediate                  — already at its terminal severity on first observation.
+#       second_independent_snapshot— warning now; error once re-seen on a later independent
+#                                    snapshot (new scan_id, new observation time, >=1 completed
+#                                    fleet-scan between; a rerun of identical inputs does NOT
+#                                    count). ADR-ECO-005 D7.
+#       never                      — environmental / advisory; never becomes an error.
+#
+# A Diagnostic instance (schema.json) carries the already-COMPUTED severity. Phase 0b owns
+# the history that applies escalation; the contract only states the policy.
+
+contract_version: 3
+version: 3
+
+# EP-* codes are NOT declared here. The stream axis (@epic/@defect) is owned by the epics/v1
+# contract, and a plan-fields parser emits its codes verbatim (EP-MISSING, EP-GRAMMAR,
+# EP-MULTIPLE on this plane). Registry-dependent codes — EP-UNKNOWN, EP-MOVED — belong to the
+# FLEET layer, which holds epics.toml: a single-repo parser can prove a tag is well-formed but
+# cannot prove the epic exists, exactly as it can validate `repo:<manifest-key>` syntax without
+# proving the repository exists. Redeclaring EP-* here would fork the registry.
+
+
+codes:
+  PF-BLOCKER-DANGLING:
+    default_severity: warning
+    scope: cross_repo
+    escalation: second_independent_snapshot
+    summary: "@blocked_by names an @id that is absent from the target repo's TODO"
+
+  PF-BLOCKER-STALE:
+    default_severity: warning
+    scope: cross_repo
+    escalation: second_independent_snapshot
+    summary: "@blocked_by resolves to a target item that is already closed while the source stays open"
+
+  PF-BLOCKER-UNRESOLVABLE:
+    default_severity: warning
+    scope: cross_repo
+    escalation: never
+    summary: "@blocked_by target repo is not checked out on this host — environmental, not a plan defect"
+
+  PF-BLOCKER-NO-TODO:
+    default_severity: warning
+    scope: cross_repo
+    escalation: never
+    summary: "@blocked_by names a repo that keeps no TODO.md — the claim cannot be verified from here"
+
+  PF-BLOCKER-REPO-UNKNOWN:
+    default_severity: warning
+    scope: cross_repo
+    escalation: second_independent_snapshot
+    summary: "@blocked_by names a repo absent from the frozen workspace manifest — a plan defect the author must fix, distinct from a manifest repo that is merely not checked out (PF-BLOCKER-UNRESOLVABLE, environmental)"
+
+  PF-ID-DUPLICATE:
+    default_severity: error
+    scope: intra_repo
+    escalation: immediate
+    summary: "the same @id appears on two items in one repo"
+
+  PF-ID-REUSED:
+    default_severity: error
+    scope: intra_repo
+    escalation: immediate
+    summary: "an @id retired on a closed/tombstoned item is reused by a different item (history-dependent)"
+
+  PF-ID-MISSING:
+    default_severity: warning
+    scope: intra_repo
+    escalation: second_independent_snapshot
+    summary: "an actionable (open) item carries no @id"
+
+  PF-ID-DANGLING:
+    default_severity: warning
+    scope: cross_repo
+    escalation: second_independent_snapshot
+    summary: "a CANONICAL todo:// inbound reference points to an @id that does not exist (distinct from a legacy slug miss)"
+
+  PF-LEGACY-AMBIGUOUS:
+    default_severity: warning
+    scope: cross_repo
+    escalation: second_independent_snapshot
+    summary: "a legacy <repo>#<slug> reference matches zero or more than one item — kept as legacy_blocker_ref, never a canonical edge"
+
+  PF-OWNER-MISSING:
+    default_severity: warning
+    scope: intra_repo
+    escalation: second_independent_snapshot
+    summary: "an item carries no operational @owner principal"
+
+  PF-OWNER-GRAMMAR:
+    default_severity: warning
+    scope: intra_repo
+    escalation: second_independent_snapshot
+    summary: "@owner is neither a typed principal nor a transitional DEC-007 role-slug"
+
+  PF-OWNER-LEGACY-ROLE:
+    default_severity: info
+    scope: intra_repo
+    escalation: never
+    summary: "@owner uses a transitional bare DEC-007 role-slug instead of a typed principal"
+
+  PF-OWNER-REPO-UNKNOWN:
+    default_severity: warning
+    scope: cross_repo
+    escalation: second_independent_snapshot
+    summary: "a syntactically valid repo:<key> owner does not resolve to a non-member repository in the frozen workspace manifest"
+
+  PF-OWNER-REPO-SELF:
+    default_severity: warning
+    scope: cross_repo
+    escalation: never
+    summary: "a repo:<key> owner's canonical identity equals the item's own source repository — self-ownership names the repo the item already lives in and hands responsibility to no external principal"
+
+  PF-DAG-GRAMMAR:
+    default_severity: warning
+    scope: intra_repo
+    escalation: second_independent_snapshot
+    summary: "@dag value fails the grammar — it must be a bare, normalized dags/<name>.yaml token: relative, no '..', no quotes, no spaces"
+
+  PF-DAG-MISMATCH:
+    default_severity: warning
+    scope: intra_repo
+    escalation: second_independent_snapshot
+    summary: "@dag value is well-formed but does not equal dags/<id>.yaml for the item's own @id — the tag registers a link to THIS item's artifact, never to another item's"
+
+  PF-TOMBSTONE-REMOVED:
+    default_severity: warning
+    scope: cross_repo
+    escalation: second_independent_snapshot
+    summary: "a tombstoned @id with inbound references was deleted (history-dependent; warning first, error on the second independent snapshot)"
+
+  PF-RECHECK-EXPIRED:
+    default_severity: warning
+    scope: intra_repo
+    escalation: immediate
+    summary: "the item's @recheck-by date has passed"
