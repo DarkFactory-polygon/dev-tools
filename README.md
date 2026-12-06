@@ -297,7 +297,7 @@ git -C ~/darkfactory/spec-runner remote set-url origin https://github.com/DarkFa
 | Integration PR | spec-runner → devtools review → accept → merge | review by the reviewer account; agent merge by policy (ADR-ECO-011) in strict, your merge in test |
 | Review verdict | devtools review-pr → merge_gate, accept-pr | approve unlocks the merge |
 | Merge facts | GitHub → devtools | durable source of truth for the ledger, S7 and §I12 |
-| `CODE:BEH-NN` tokens | code in product → devtools `criteria-close` | causal confirmation of criteria (strict only) |
+| `CODE:BEH-NN` tokens | code in product → devtools `criteria-close` | traces each criterion to a green test that executes the product (strict only) |
 | Profiles, review-context | `dfl init-repo` + human → spec-loop, review-pr | run configuration in the product repo |
 | Failure reports | `dfl report` → devtools issues | redacted, sent only after confirmation |
 | Development findings | product repo → tools | issues per ADR-ECO-006 |
