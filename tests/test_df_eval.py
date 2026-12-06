@@ -96,7 +96,7 @@ class FakeReviewEval:
             json.dumps({"usage_path": str(rel / "usage.json")})
         )
         (self.out / "run.json").write_text(
-            json.dumps({"kit_under_test": {"commit": "k1"}})
+            json.dumps({"kit": {"commit": "k1"}, "finished": None})
         )
 
     def interrupt(self) -> None:
@@ -168,6 +168,7 @@ def test_human_stop_leaves_a_partial_run(corpus: Path, tmp_path: Path) -> None:
     )
     m = json.loads((out / cli.MANIFEST).read_text())
     assert rc == 0 and m["stopped_by"] == "human" and m["cases_run"] == ["o.r-1"]
+    assert m["exit_code"] == 0
 
 
 def test_config_failure_stops_with_its_code(corpus: Path, tmp_path: Path) -> None:
@@ -241,7 +242,8 @@ def test_human_stop_interrupts_review_eval(corpus: Path, tmp_path: Path) -> None
         spawn=fake.spawn,
     )
     assert fake.interrupted and fake.pending == ["o.r-2", "o.r-3"]
-    assert fake.calls[-1][1] == "metrics"  # a partial run still gets metrics
+    # review-eval refuses metrics on an unfinished run; they wait for resume
+    assert all(c[1] != "metrics" for c in fake.calls)
 
 
 def test_top_up_does_not_recount_earlier_results(corpus: Path, tmp_path: Path) -> None:
@@ -581,3 +583,10 @@ def test_usage_path_outside_the_run_dir_is_unpriced(tmp_path: Path) -> None:
     (out / "u.json").write_text(json.dumps({"total_cost_usd": 0.5}))
     (rep / "result.json").write_text(json.dumps({"usage_path": "u.json"}))
     assert review._cost(rep / "result.json", out) == 0.5
+
+
+def test_budget_message_keeps_small_limits(capsys) -> None:
+    b = SoftBudget(0.001, ask=lambda p: None)
+    b.add(0.0177)
+    err = capsys.readouterr().err
+    assert "Budget 0.001 USD" in err and "spent 0.0177" in err

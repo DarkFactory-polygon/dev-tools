@@ -172,8 +172,12 @@ def run(
         budget.add(_cost(result, out))
     done = sorted({r.relative_to(out).parts[1] for r in seen - before})
     if stopped:
-        code = 0  # a human stop is a partial run, not a failure
-    elif code >= 2:
+        # A human stop is a partial run, not a failure. review-eval refuses
+        # `metrics` on an unfinished run (exit 2), so metrics wait for the
+        # resume: the same command with the same --out tops the run up.
+        print(f"df-eval: stopped; resume with the same command and --out {out}")
+        return ReviewRun(0, done)
+    if code >= 2:
         return ReviewRun(code, done)
     worst = code
     metrics = [TOOL, "metrics", str(out), "--corpus", str(corpus)]

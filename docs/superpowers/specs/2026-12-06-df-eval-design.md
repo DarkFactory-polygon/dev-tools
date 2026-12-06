@@ -61,7 +61,8 @@ declares the case set of its first call and refuses a later top-up with any
 other case, so one call per case into one `--out` fails from the second case
 (live acceptance 2026-12-06). The budget is checked as each `result.json`
 appears; a human stop sends SIGINT to review-eval's process group and leaves a
-partial run that review-eval can resume. `usage_path` in `result.json` is
+partial run that review-eval can resume (df-eval then exits 0 and skips
+`review-eval metrics`, which refuses an unfinished run). `usage_path` in `result.json` is
 relative to the run directory, not to the result. `compare`
 delegates to `review-eval compare`. df-eval adds only the run manifest (§5)
 and the budget (§6), reading cost from `review-eval`'s own `cost_status` /
