@@ -188,9 +188,23 @@ still runs `review-eval metrics` on the unfinished run. review-eval refuses
 it with exit 2, and `max()` makes that the df-eval exit code. Fix options:
 skip metrics after a stop, or ignore their exit code then.
 
+### R3. Continue path, budget 0.001, answer `n`
+
+R1 never crossed its budget, so R3 tests the `N` answer: the same command
+with `--out ~/df-eval-runs/review-claude-sonnet-continue`, `--cases
+andrei-shtanakov.steward-152,andrei-shtanakov.steward-156` and
+`--budget-usd 0.001`. The prompt fired once (`Budget 0.00 USD exceeded
+(spent 0.06). Stop now? [y/N]`), the answer was `n`, and it did not ask
+again. Exit 0. `cases_run` has both cases, `spent_usd` 0.066993 (=
+usage.json), `overrun` true, `stopped_by` null. **Pass.**
+
+Nit: the message prints a 0.001 budget as `0.00` (`.2f` in
+`evals/budget.py:47`).
+
+Total spend for the re-run (R1–R3): about 0.126 USD. The whole acceptance
+cost about 0.30 USD.
+
 ### Updated gaps
 
-- The `N` (continue) answer was not exercised live: R1 stayed under budget.
-  The prompt itself and the `y` path were exercised in R2.
 - Resuming the R2 partial run was not tried.
 - `compare` was still not run live.
