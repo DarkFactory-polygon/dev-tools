@@ -34,13 +34,20 @@ def _workspace_dbs(workspace: Path) -> Iterator[tuple[str, Path]]:
         yield db.parent.parent.name, db
 
 
+def db_spec(spec: str) -> tuple[str, Path]:
+    """Parse OWNER/NAME=PATH; anything else is a usage error, never a scan of '.'."""
+    repo, sep, path = spec.partition("=")
+    owner, slash, name = repo.partition("/")
+    if not (sep and path and owner and slash and name and "/" not in name):
+        raise argparse.ArgumentTypeError(f"expected OWNER/NAME=PATH, got {spec!r}")
+    return repo, Path(path)
+
+
 def gather(args: argparse.Namespace) -> list[Observation]:
     """All observations of the requested sources; a broken source is skipped."""
     jobs: list[tuple[str, Callable[[], Iterable[Observation]]]] = []
     dbs = list(_workspace_dbs(args.workspace)) if args.workspace else []
-    for spec in args.spec_runner_db or []:
-        repo, _, path = spec.partition("=")
-        dbs.append((repo, Path(path)))
+    dbs.extend(args.spec_runner_db or [])
     for repo, db in dbs:
         jobs.append(
             (f"spec-runner db {db}", lambda r=repo, d=db: sources.spec_runner_db(d, r))
@@ -125,7 +132,9 @@ def main(argv: Iterable[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="findings.collect")
     parser.add_argument("--vault", type=Path, required=True)
     parser.add_argument("--workspace", type=Path)
-    parser.add_argument("--spec-runner-db", action="append", metavar="OWNER/NAME=PATH")
+    parser.add_argument(
+        "--spec-runner-db", action="append", type=db_spec, metavar="OWNER/NAME=PATH"
+    )
     parser.add_argument("--runs-root", type=Path)
     parser.add_argument("--dfl-failures", type=Path)
     parser.add_argument("--issues", metavar="OWNER/NAME")

@@ -109,10 +109,13 @@ def apply(vault: Path, observations: Iterable[Observation], today: dt.date) -> S
         summary.occurrences += 1
     if lines:
         occ = root / OCCURRENCES
-        old = occ.read_text(encoding="utf-8") if occ.is_file() else ""
-        if old and not old.endswith("\n"):
-            old += "\n"
-        occ.write_text(old + "\n".join(lines) + "\n", encoding="utf-8")
+        lead = ""
+        if occ.is_file() and occ.stat().st_size:
+            with occ.open("rb") as f:
+                f.seek(-1, 2)
+                lead = "" if f.read(1) == b"\n" else "\n"
+        with occ.open("a", encoding="utf-8") as f:
+            f.write(lead + "\n".join(lines) + "\n")
     return summary
 
 

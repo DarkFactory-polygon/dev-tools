@@ -213,6 +213,15 @@ def test_new_occurrence_of_resolved_finding_reopens_it(
     assert fc.check(vault) == []
 
 
+def test_occurrences_are_appended_not_rewritten(vault: Path, tmp_path: Path) -> None:
+    occ = vault / "findings" / "_occurrences.jsonl"
+    occ.write_text('{"keep": 1}', encoding="utf-8")  # no trailing newline
+    store.apply(vault, _all(tmp_path)[:1], TODAY)
+    lines = occ.read_text(encoding="utf-8").splitlines()
+    assert lines[0] == '{"keep": 1}'
+    assert len(lines) == 2
+
+
 def test_ids_continue_after_existing(vault: Path, tmp_path: Path) -> None:
     obs = _all(tmp_path)
     store.apply(vault, obs[:1], TODAY)
@@ -241,6 +250,18 @@ def test_main_collects_from_workspace_and_passes_check(
     assert collect.main(["--vault", str(vault), "--workspace", str(ws)]) == 0
     assert "new 3" in capsys.readouterr().out
     assert len(list((vault / "findings").glob("F-*.md"))) == 3
+
+
+@pytest.mark.parametrize(
+    "spec", ["no-equals", "=p.db", "o/r=", "noslash=p.db", "o/=p.db", "o/r/x=p.db"]
+)
+def test_malformed_spec_runner_db_is_a_usage_error(
+    vault: Path, spec: str, capsys
+) -> None:
+    with pytest.raises(SystemExit) as exc:
+        collect.main(["--vault", str(vault), "--spec-runner-db", spec])
+    assert exc.value.code == 2
+    assert "OWNER/NAME=PATH" in capsys.readouterr().err
 
 
 def test_main_refuses_non_git_vault(tmp_path: Path) -> None:
