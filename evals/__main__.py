@@ -82,7 +82,11 @@ def parser() -> argparse.ArgumentParser:
 
 
 def cmd_run(
-    args: argparse.Namespace, budget: SoftBudget | None = None, execute=None, agent=None
+    args: argparse.Namespace,
+    budget: SoftBudget | None = None,
+    execute=None,
+    agent=None,
+    spawn=None,
 ) -> int:
     clash = _foreign_run(args.out, args.suite, args.variant.label)
     if clash:
@@ -94,7 +98,7 @@ def cmd_run(
     try:
         if args.suite == "review":
             all_cases, cases_run, code, extra = _run_review(
-                args, cases, budget, execute
+                args, cases, budget, execute, spawn
             )
         else:
             all_cases, cases_run, code, extra = _run_edge_triage(
@@ -128,10 +132,12 @@ def cmd_run(
     return code
 
 
-def _run_review(args, cases, budget, execute):
+def _run_review(args, cases, budget, execute, spawn):
     if args.corpus is None:
         raise review.SuiteError("--corpus is required for the review suite")
     kwargs = {"execute": execute} if execute else {}
+    if spawn:
+        kwargs["spawn"] = spawn
     all_cases = review.case_ids(args.corpus)
     result = review.run(
         corpus=args.corpus,
