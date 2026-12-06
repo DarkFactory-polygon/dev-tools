@@ -15,13 +15,13 @@ import sys
 from collections.abc import Iterable
 from pathlib import Path
 
-from evals import review
+from evals import edge_triage, review
 from evals.budget import SoftBudget
 from evals.variant import Variant, VariantError, fingerprint
 
 MANIFEST = "df-eval.json"
 SCHEMA = "df-eval-run/v1"
-SUITES = ("review",)
+SUITES = ("review", "edge-triage")
 SKILLS = (".claude/skills", "skills")
 ROOT = Path(__file__).resolve().parent.parent
 #: Fields two runs must share to be compared: only the variant and the
@@ -70,32 +70,30 @@ def parser() -> argparse.ArgumentParser:
     c = sub.add_parser("compare", help="per-case regressions between two runs")
     c.add_argument("a", type=Path)
     c.add_argument("b", type=Path)
-    c.add_argument("--corpus", type=Path, required=True)
+    c.add_argument("--corpus", type=Path, help="review: steward's eval/corpus")
     c.add_argument("--cache", type=Path)
+    k = sub.add_parser("cases", help="validate the edge-triage corpus and registry")
+    k.add_argument("--corpus", type=Path, default=edge_triage.CORPUS)
+    k.add_argument("--register", action="store_true", help="append new case ids")
     return p
 
 
 def cmd_run(
-    args: argparse.Namespace, budget: SoftBudget | None = None, execute=None
+    args: argparse.Namespace, budget: SoftBudget | None = None, execute=None, agent=None
 ) -> int:
     budget = budget or SoftBudget(args.budget_usd)
     cases = [c for c in (args.cases or "").split(",") if c] or None
     started = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
-    kwargs = {"execute": execute} if execute else {}
     try:
-        all_cases = review.case_ids(args.corpus)
-        result = review.run(
-            corpus=args.corpus,
-            cache=args.cache,
-            steward_root=args.steward_root,
-            variant=args.variant,
-            repeat=args.repeat,
-            out=args.out,
-            cases=cases,
-            budget=budget,
-            **kwargs,
-        )
-    except review.SuiteError as exc:
+        if args.suite == "review":
+            all_cases, cases_run, code, extra = _run_review(
+                args, cases, budget, execute
+            )
+        else:
+            all_cases, cases_run, code, extra = _run_edge_triage(
+                args, cases, budget, agent
+            )
+    except (review.SuiteError, edge_triage.CaseError) as exc:
         print(f"df-eval: {exc}", file=sys.stderr)
         return 2
     manifest = {
@@ -105,12 +103,12 @@ def cmd_run(
         "finished": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
         **fingerprint(args.variant, ROOT, SKILLS),
         "steward_rev": steward_rev(),
-        "kit_under_test": kit_under_test(args.out),
+        **extra,
         "corpus_cases": all_cases,
         "cases": cases or all_cases,
-        "cases_run": result.cases_run,
+        "cases_run": cases_run,
         "repeat": args.repeat,
-        "exit_code": result.exit_code,
+        "exit_code": code,
         **budget.record(),
     }
     args.out.mkdir(parents=True, exist_ok=True)
@@ -120,7 +118,61 @@ def cmd_run(
     print(
         f"df-eval: spent {budget.spent_usd:.2f} USD, unpriced calls {budget.unpriced_calls}"
     )
-    return result.exit_code
+    return code
+
+
+def _run_review(args, cases, budget, execute):
+    if args.corpus is None:
+        raise review.SuiteError("--corpus is required for the review suite")
+    kwargs = {"execute": execute} if execute else {}
+    all_cases = review.case_ids(args.corpus)
+    result = review.run(
+        corpus=args.corpus,
+        cache=args.cache,
+        steward_root=args.steward_root,
+        variant=args.variant,
+        repeat=args.repeat,
+        out=args.out,
+        cases=cases,
+        budget=budget,
+        **kwargs,
+    )
+    return (
+        all_cases,
+        result.cases_run,
+        result.exit_code,
+        {"kit_under_test": kit_under_test(args.out)},
+    )
+
+
+def _run_edge_triage(args, cases, budget, agent):
+    corpus = args.corpus or edge_triage.CORPUS
+    loaded = edge_triage.load(corpus)
+    all_cases = [c.case_id for c in loaded]
+    unknown = sorted(set(cases or []) - set(all_cases))
+    if unknown:
+        raise edge_triage.CaseError(f"unknown cases: {', '.join(unknown)}")
+    chosen = [c for c in loaded if not cases or c.case_id in cases]
+    agent = agent or edge_triage.claude_json_agent(args.variant)
+    verdicts, done = edge_triage.run(
+        chosen, repeat=args.repeat, out=args.out, agent=agent, budget=budget
+    )
+    scored = [
+        v
+        for v in verdicts
+        if next(c for c in chosen if c.case_id == v.case_id).adjudicated
+    ]
+    errors = sum(v.outcome == "error" for v in verdicts)
+    for v in verdicts:
+        if v.outcome != "pass":
+            print(f"{v.case_id}#{v.repetition}: {v.outcome}: {'; '.join(v.reasons)}")
+    passed = sum(v.outcome == "pass" for v in scored)
+    print(
+        f"df-eval: edge-triage pass {passed}/{len(scored)} adjudicated, errors {errors}"
+    )
+    code = 3 if errors and errors == len(verdicts) else (1 if errors else 0)
+    digest = edge_triage.corpus_digest(loaded)
+    return all_cases, done, code, {"corpus_digest": digest}
 
 
 _STEWARD_REV = re.compile(r'^steward = \{[^}]*rev = "([0-9a-f]{7,40})"', re.MULTILINE)
@@ -174,6 +226,16 @@ def cmd_compare(args: argparse.Namespace, execute=None) -> int:
             print(
                 f"df-eval: run {side} is partial: missing cases are missing, not failures"
             )
+    if a.get("suite") == "edge-triage":
+        if a.get("corpus_digest") != b.get("corpus_digest"):
+            print("df-eval: runs differ in corpus_digest", file=sys.stderr)
+            return 2
+        code, lines = edge_triage.compare(args.a, args.b, int(a.get("repeat") or 1))
+        print("\n".join(lines))
+        return code
+    if args.corpus is None:
+        print("df-eval: --corpus is required to compare review runs", file=sys.stderr)
+        return 2
     kwargs = {"execute": execute} if execute else {}
     try:
         return review.compare(
@@ -188,6 +250,15 @@ def main(argv: Iterable[str] | None = None) -> int:
     args = parser().parse_args(list(argv) if argv is not None else None)
     if args.command == "run":
         return cmd_run(args)
+    if args.command == "cases":
+        try:
+            loaded = edge_triage.load(args.corpus, register=args.register)
+        except edge_triage.CaseError as exc:
+            print(f"df-eval: {exc}", file=sys.stderr)
+            return 2
+        drafts = sum(not c.adjudicated for c in loaded)
+        print(f"df-eval: {len(loaded)} edge-triage cases, {drafts} draft")
+        return 0
     return cmd_compare(args)
 
 
