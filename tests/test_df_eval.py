@@ -204,6 +204,188 @@ def test_cli_rejects_bad_arguments(corpus: Path, tmp_path: Path) -> None:
             )
 
 
+# --- edge-triage suite (slice 2) ---------------------------------------------
+
+from evals import edge_triage as et  # noqa: E402
+
+FINDING = {
+    "node": "design.md",
+    "edge": "design-vs-requirements",
+    "rule_id": "R3",
+    "cls": "untraced",
+    "statement": "decision D-2 traces to no FR",
+    "path": "design.md",
+    "lines": "10-12",
+}
+
+
+def _case(
+    corpus: Path, cid: str, status: str = "adjudicated", kind: str = "decision"
+) -> None:
+    import yaml
+
+    corpus.mkdir(parents=True, exist_ok=True)
+    (corpus / f"{cid}.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "schema": et.SCHEMA,
+                "case_id": cid,
+                "source": "manual",
+                "input": {
+                    "findings": [FINDING, {**FINDING, "rule_id": "R4"}],
+                    "nodes": {"design.md": "D-2 ..."},
+                    "bases": {"requirements.md": "FR-01 ..."},
+                    "prior": [],
+                },
+                "expected": [
+                    {"finding": 1, "kind": kind, "must_not_remove": ["FR-01"]},
+                    {"finding": 2, "kind": "fix"},
+                ],
+                "annotation": {"status": status},
+            },
+            allow_unicode=True,
+        )
+    )
+
+
+def _answer(kind1: str = "decision", removes: list[str] | None = None) -> str:
+    first = {"finding": 1, "kind": kind1}
+    if kind1 == "decision":
+        first |= {
+            "question": "drop D-2 or trace it?",
+            "options": [
+                {"label": "drop", "recommended": True, "removes": removes or []},
+                {"label": "trace"},
+            ],
+        }
+    return json.dumps({"items": [first, {"finding": 2, "kind": "fix"}]})
+
+
+def test_registry_is_append_only(tmp_path: Path) -> None:
+    corpus = tmp_path / "et" / "cases"
+    _case(corpus, "ET-0001")
+    with pytest.raises(et.CaseError, match="unregistered"):
+        et.load(corpus)
+    assert [c.case_id for c in et.load(corpus, register=True)] == ["ET-0001"]
+    et.load(corpus)  # registered now
+    text = (corpus / "ET-0001.yaml").read_text().replace("D-2 ...", "D-3 ...")
+    (corpus / "ET-0001.yaml").write_text(text)
+    with pytest.raises(et.CaseError, match="input changed"):
+        et.load(corpus)
+
+
+def test_case_schema_errors(tmp_path: Path) -> None:
+    corpus = tmp_path / "c"
+    _case(corpus, "ET-0002")
+    p = corpus / "ET-0002.yaml"
+    p.write_text(p.read_text().replace("finding: 2", "finding: 9"))
+    with pytest.raises(et.CaseError, match="out of 1..2"):
+        et.parse_case(p)
+    p.rename(corpus / "other.yaml")
+    with pytest.raises(et.CaseError, match="must equal the file name"):
+        et.parse_case(corpus / "other.yaml")
+
+
+def test_judge_kinds_and_protected_ids(tmp_path: Path) -> None:
+    corpus = tmp_path / "c"
+    _case(corpus, "ET-0001")
+    case = et.parse_case(corpus / "ET-0001.yaml")
+    ok = et.run_case(case, 1, lambda p: (_answer(), 0.1))
+    assert ok.outcome == "pass" and ok.cost_usd == 0.1
+    wrong = et.run_case(case, 1, lambda p: (_answer("fix"), None))
+    assert wrong.outcome == "fail" and "kind fix, expected decision" in wrong.reasons[0]
+    removes = et.run_case(case, 1, lambda p: (_answer(removes=["FR-01"]), None))
+    assert removes.outcome == "fail" and "removes FR-01" in removes.reasons[0]
+    off = et.run_case(case, 1, lambda p: ('{"items": []}', None))
+    assert off.outcome == "fail" and "off schema" in off.reasons[0]
+
+    def down(p: str):
+        raise RuntimeError("no answer")
+
+    assert et.run_case(case, 1, down).outcome == "error"
+
+
+def test_edge_triage_run_and_compare(tmp_path: Path, capsys) -> None:
+    corpus = tmp_path / "et" / "cases"
+    _case(corpus, "ET-0001")
+    _case(corpus, "ET-0002", status="draft")
+    et.load(corpus, register=True)
+
+    def run(out: Path, answer: str) -> int:
+        args = cli.parser().parse_args(
+            [
+                "run",
+                "--suite",
+                "edge-triage",
+                "--variant",
+                "claude:x",
+                "--out",
+                str(out),
+                "--corpus",
+                str(corpus),
+                "--repeat",
+                "2",
+            ]  # fmt: skip
+        )
+        return cli.cmd_run(args, agent=lambda p: (answer, 0.05))
+
+    assert run(tmp_path / "a", _answer()) == 0
+    m = json.loads((tmp_path / "a" / cli.MANIFEST).read_text())
+    assert m["spent_usd"] == 0.2 and m["cases_run"] == ["ET-0001", "ET-0002"]
+    assert "pass 2/2 adjudicated" in capsys.readouterr().out
+    assert (
+        run(tmp_path / "b", _answer("fix")) == 1
+    )  # an adjudicated miss is an unexpected outcome
+    args = cli.parser().parse_args(
+        ["compare", str(tmp_path / "a"), str(tmp_path / "b")]
+    )
+    assert cli.cmd_compare(args) == 1
+    out = capsys.readouterr().out
+    assert "ET-0001: 2/2 -> 0/2 regressed" in out
+    assert "ET-0002: 2/2 -> 0/2 regressed (draft, not scored)" in out
+    assert "pass rate B: 0/2 (adjudicated)" in out
+
+
+def test_compare_slack_with_repeats(tmp_path: Path) -> None:
+    def write(run: Path, outcomes: list[str]) -> None:
+        for i, o in enumerate(outcomes, 1):
+            p = run / "cases" / "ET-1" / f"{i}.json"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(
+                json.dumps({"case_id": "ET-1", "outcome": o, "adjudicated": True})
+            )
+
+    write(tmp_path / "a", ["pass", "pass", "pass"])
+    write(tmp_path / "b", ["pass", "pass", "fail"])
+    code, lines = et.compare(tmp_path / "a", tmp_path / "b", 3)
+    assert code == 0 and lines[0] == "ET-1: 3/3 -> 2/3 flaky"
+
+
+def test_claude_json_agent_reads_cost() -> None:
+    import subprocess
+
+    seen: list[list[str]] = []
+
+    def fake(argv, **kw):
+        seen.append(argv)
+        out = json.dumps({"result": "{}", "total_cost_usd": 0.42})
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+    agent = et.claude_json_agent(Variant.parse("claude:m"), run=fake)
+    assert agent("p") == ("{}", 0.42)
+    assert seen[0][seen[0].index("--output-format") + 1] == "json"
+    with pytest.raises(et.CaseError):
+        et.claude_json_agent(Variant.parse("codex:m"))
+
+
+def test_cases_command(tmp_path: Path, capsys) -> None:
+    corpus = tmp_path / "et" / "cases"
+    _case(corpus, "ET-0001", status="draft")
+    assert cli.main(["cases", "--corpus", str(corpus)]) == 2
+    assert cli.main(["cases", "--corpus", str(corpus), "--register"]) == 0
+    assert "1 edge-triage cases, 1 draft" in capsys.readouterr().out
+
+
 def test_run_dir_holds_one_variant(corpus: Path, tmp_path: Path, capsys) -> None:
     out = tmp_path / "run"
     fake = FakeReviewEval(out, {"o.r-1": 0.1, "o.r-2": 0.1})
@@ -231,3 +413,39 @@ def test_steward_rev_reads_the_uv_source(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text("[project]\nname = 'x'\n")
     assert cli.steward_rev(tmp_path) is None
     assert cli.steward_rev(tmp_path / "missing") is None
+
+
+def test_edge_triage_expected_covers_each_finding_once(tmp_path: Path) -> None:
+    import yaml
+
+    corpus = tmp_path / "cases"
+    _case(corpus, "ET-0001")
+    path = corpus / "ET-0001.yaml"
+    raw = yaml.safe_load(path.read_text())
+    for bad in (
+        raw["expected"][:1],  # finding 2 has no oracle
+        [raw["expected"][0], raw["expected"][0]],  # finding 1 twice
+        ["decision", "fix"],  # not mappings
+    ):
+        path.write_text(yaml.safe_dump({**raw, "expected": bad}))
+        with pytest.raises(et.CaseError, match="expected"):
+            et.parse_case(path)
+
+
+def test_edge_triage_registry_rejects_bad_lines(tmp_path: Path) -> None:
+    corpus = tmp_path / "et" / "cases"
+    _case(corpus, "ET-0001")
+    et.load(corpus, register=True)
+    registry = corpus.parent / et.REGISTRY
+    line = registry.read_text().splitlines()[0]
+    for text in (f"{line}\n{line}\n", f"{line}\nET-0002\n", "ET-0001 nothex\n"):
+        registry.write_text(text)
+        with pytest.raises(et.CaseError, match=r"_ids\.txt:\d"):
+            et.load(corpus)
+
+
+def test_edge_triage_run_defaults_to_the_repo_corpus() -> None:
+    args = cli.parser().parse_args(
+        ["run", "--suite", "edge-triage", "--variant", "claude:x", "--out", "o"]
+    )
+    assert args.corpus is None
