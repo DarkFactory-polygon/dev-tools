@@ -582,7 +582,7 @@ def _cmd_report(args: argparse.Namespace, cwd: Path) -> int:
     finding = Finding(
         kind=args.kind,
         message=args.message,
-        evidence=list(args.evidence or []),
+        evidence=tuple(args.evidence or ()),
         cwd_repo=_origin_slug(cwd),
     )
     return run_report(cwd, print_only=args.print_only, finding=finding)

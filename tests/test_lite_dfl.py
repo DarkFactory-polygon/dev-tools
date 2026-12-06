@@ -921,7 +921,7 @@ def test_report_kind_builds_a_finding(env: Env, monkeypatch) -> None:
     assert env.run(*argv) == 0
     (finding,) = seen
     assert finding.kind == "problem"
-    assert finding.evidence == ["a:1"]
+    assert finding.evidence == ("a:1",)
     assert finding.cwd_repo == "me/app"
 
 

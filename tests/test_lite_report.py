@@ -679,7 +679,7 @@ def test_label_failure_does_not_fail_the_report(failed: Path, capsys) -> None:
 FINDING = rp.Finding(
     kind="opportunity",
     message="retry the push on 502\nsecond line ghp_" + "q" * 36,
-    evidence=["me/app@abc1234:src/push.py:42", "https://example.com/run/1"],
+    evidence=("me/app@abc1234:src/push.py:42", "https://example.com/run/1"),
     cwd_repo="me/app",
 )
 
@@ -732,9 +732,9 @@ def test_finding_repeat_comments_on_open_issue(manual) -> None:
 
 
 def test_finding_fingerprint_ignores_numbers_and_later_lines() -> None:
-    a = rp.Finding("problem", "push failed on PR #12\nmore", [], "me/app")
-    b = rp.Finding("problem", "push failed on PR #99\nother", [], "Me/App")
-    c = rp.Finding("opportunity", "push failed on PR #12", [], "me/app")
+    a = rp.Finding("problem", "push failed on PR #12\nmore", (), "me/app")
+    b = rp.Finding("problem", "push failed on PR #99\nother", (), "Me/App")
+    c = rp.Finding("opportunity", "push failed on PR #12", (), "me/app")
     assert rp.finding_fingerprint(a) == rp.finding_fingerprint(b)
     assert rp.finding_fingerprint(a) != rp.finding_fingerprint(c)
 
@@ -742,7 +742,7 @@ def test_finding_fingerprint_ignores_numbers_and_later_lines() -> None:
 @pytest.mark.parametrize("ref", ["line one\nline two", "", "x" * 301])
 def test_finding_evidence_must_be_a_reference(manual, ref, capsys) -> None:
     gh = FakeGh()
-    finding = rp.Finding("problem", "m", [ref], "me/app")
+    finding = rp.Finding("problem", "m", (ref,), "me/app")
     assert _send(finding, gh) == 2
     assert "--evidence" in capsys.readouterr().err
     assert gh.calls == []

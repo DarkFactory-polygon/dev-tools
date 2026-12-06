@@ -117,7 +117,7 @@ class Finding:
 
     kind: str
     message: str
-    evidence: list[str]
+    evidence: tuple[str, ...]
     cwd_repo: str
 
 
@@ -196,7 +196,7 @@ def finding_fingerprint(finding: Finding) -> str:
     return hashlib.sha256(key.encode()).hexdigest()[:12]
 
 
-def check_evidence(evidence: list[str]) -> None:
+def check_evidence(evidence: tuple[str, ...]) -> None:
     """Evidence are references (path, sha, URL): one line, bounded length."""
     for ref in evidence:
         if "\n" in ref or not ref.strip() or len(ref) > EVIDENCE_LIMIT:
