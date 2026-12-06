@@ -123,3 +123,74 @@ in `result.json` is relative to the run directory
   bug A prevents in one dir).
 - `kit_under_test` is `null` in every `df-eval.json` (no `--steward-root`
   was passed); the run used the installed steward package.
+
+## Re-run after PR #37 (fixes for A and B)
+
+devtools master `3d7ede7c` (PR #37 merged), same host, claude 2.1.337,
+`claude:sonnet`, same cache, `--steward-root ../steward` (kit commit
+`33a301ff` per review-eval's `run.json`; df-eval's `steward_rev` still names
+the installed package `68f46a9b`). The runs ran under a pty, so the budget
+prompt saw a terminal.
+
+### R1. Three cases in one `--out`, budget 0.10
+
+```bash
+make df-eval ARGS='run --suite review --variant claude:sonnet \
+  --corpus ../steward/eval/corpus --cache ~/.cache/df-eval/review-cache \
+  --steward-root ../steward --out ~/df-eval-runs/review-claude-sonnet-v2 \
+  --cases andrei-shtanakov.steward-130,andrei-shtanakov.steward-152,andrei-shtanakov.steward-156 \
+  --budget-usd 0.10'
+```
+
+Exit 0. `cases_run`: all three. `spent_usd` 0.040886, `unpriced_calls` 0,
+`overrun` false, `stopped_by` null. Per-case cost from `usage.json`: 0.015020
++ 0.017879 + 0.007987 = 0.040886, which **matches `spent_usd` exactly**. The
+calls cost less than in the first run (prompt cache), so they stayed under
+0.10 and the budget prompt **did not fire** in R1. R2 covers the prompt.
+Metrics: `valid_verdict_rate` 3/3, `blocking_recall` 0/1 (the steward-130
+major was missed again), `false_block_rate` 0/3.
+
+Bugs A and B are fixed: one review-eval run covers all cases, and costs are read.
+
+### R2. Stop path, budget 0.01, answer `y`
+
+```bash
+make df-eval ARGS='run --suite review --variant claude:sonnet \
+  --corpus ../steward/eval/corpus --cache ~/.cache/df-eval/review-cache \
+  --steward-root ../steward --out ~/df-eval-runs/review-claude-sonnet-stop \
+  --cases andrei-shtanakov.steward-152,andrei-shtanakov.steward-156 \
+  --budget-usd 0.01'
+```
+
+The prompt fired once after the first case: `Budget 0.01 USD exceeded
+(spent 0.02). Stop now? [y/N]`; the answer was `y`. The run stopped after
+one case: `cases_run` [steward-152], `spent_usd` 0.017677 (= usage.json),
+`overrun` true, `stopped_by` "human". `run.json` has `finished: null` (a
+resumable partial run). After exit, `ps` shows no review-eval, local.sh or
+`claude -p` processes left.
+
+**But the exit code is 2, not 0** (bug D below). After the stop, df-eval
+ran `review-eval metrics`, which refused the unfinished run:
+`run.json: прогон не завершён (finished отсутствует)`.
+
+R1 + R2 spend: about 0.059 USD.
+
+### Bugs still open (not fixed in this PR)
+
+**C. `evals/__main__.py:226`: `kit_under_test` is always null.** It reads
+`run.json["kit_under_test"]`, but review-eval writes the kit provenance under
+`kit` (commit, sha256 of local.sh, prompt, schema, threshold, …). R1 and R2
+passed `--steward-root` and still got `null`.
+
+**D. `evals/review.py:175`/`182`: a human stop exits 2.** Line 175 sets
+`code = 0` ("a human stop is a partial run, not a failure"), but line 182
+still runs `review-eval metrics` on the unfinished run. review-eval refuses
+it with exit 2, and `max()` makes that the df-eval exit code. Fix options:
+skip metrics after a stop, or ignore their exit code then.
+
+### Updated gaps
+
+- The `N` (continue) answer was not exercised live: R1 stayed under budget.
+  The prompt itself and the `y` path were exercised in R2.
+- Resuming the R2 partial run was not tried.
+- `compare` was still not run live.
