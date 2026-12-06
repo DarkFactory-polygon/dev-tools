@@ -202,3 +202,32 @@ def test_cli_rejects_bad_arguments(corpus: Path, tmp_path: Path) -> None:
                     *extra,
                 ]
             )
+
+
+def test_run_dir_holds_one_variant(corpus: Path, tmp_path: Path, capsys) -> None:
+    out = tmp_path / "run"
+    fake = FakeReviewEval(out, {"o.r-1": 0.1, "o.r-2": 0.1})
+    assert cli.cmd_run(_args(corpus, out, "--cases", "o.r-1"), execute=fake) == 0
+    # the same variant may extend its own run directory
+    assert cli.cmd_run(_args(corpus, out, "--cases", "o.r-2"), execute=fake) == 0
+    other = cli.parser().parse_args(
+        ["run", "--suite", "review", "--variant", "codex:y", "--out", str(out)]
+        + ["--corpus", str(corpus)]
+    )
+    calls = len(fake.calls)
+    assert cli.cmd_run(other, execute=fake) == 2
+    assert len(fake.calls) == calls
+    assert "one variant per run directory" in capsys.readouterr().err
+    assert json.loads((out / cli.MANIFEST).read_text())["variant"]["label"] == (
+        "claude:x"
+    )
+
+
+def test_steward_rev_reads_the_uv_source(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.uv.sources]\nsteward = { git = "https://x/steward", rev = "abc1234" }\n'
+    )
+    assert cli.steward_rev(tmp_path) == "abc1234"
+    (tmp_path / "pyproject.toml").write_text("[project]\nname = 'x'\n")
+    assert cli.steward_rev(tmp_path) is None
+    assert cli.steward_rev(tmp_path / "missing") is None
