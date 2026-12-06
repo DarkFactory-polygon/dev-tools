@@ -258,7 +258,7 @@ which is wrong (bug E).
 
 **E. `evals/__main__.py:261`: a resumed, complete run is reported as
 partial.** compare flags a run when `cases_run != cases`. After a resume,
-`cases_run` holds only that call's cases (`evals/review.py:177`, `done` is
+`cases_run` holds only that call's cases (`evals/review.py:173`, `done` is
 built from `seen - before`), so run B (`cases` [152, 156], `cases_run`
 [156], `finished` set, both results present) looks partial. Possible fixes:
 build `cases_run` from all results in the run dir, or check partiality via
