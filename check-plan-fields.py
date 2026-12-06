@@ -49,7 +49,7 @@ item waits on delivered work, or `--strict` and any warning. Nothing is written.
 
 Usage (via uv, so the pinned package resolves):
     make plan-check
-    uv run --frozen python check-plan-fields.py --root .. --manifest <manifest.toml>
+    uv run --frozen python check-plan-fields.py --root ..   # manifest: next to this script
     uv run --frozen python check-plan-fields.py --selftest   # policy self-check
 """
 
@@ -93,8 +93,7 @@ except ImportError:  # pragma: no cover - exercised by humans, not the suite
         "check-plan-fields.py needs the 'plan-fields' package (Python >=3.12).\n"
         "Run it through uv so the pinned dependency resolves:\n"
         "    make plan-check\n"
-        "    uv run --frozen python check-plan-fields.py --root .. "
-        "--manifest ../ai-orchestrators-workspace/workspace-manifest.toml\n"
+        "    uv run --frozen python check-plan-fields.py --root ..\n"
         "The other devtools scripts stay stdlib/Python 3.11; only this one moved "
         "(ADR-ECO-005 PF-7).\n"
     )
@@ -430,8 +429,13 @@ def find_root(explicit: str | None) -> Path:
 
 
 def default_manifest(root: Path) -> Path:
-    """The umbrella's frozen fleet manifest — SSOT of which repos exist."""
-    return root / "ai-orchestrators-workspace" / "workspace-manifest.toml"
+    """The project's repository set, owned by devtools (DF-002 D1).
+
+    ``root`` is kept for the call signature; the manifest lives next to this
+    script, not in the workspace.
+    """
+    del root
+    return Path(__file__).resolve().parent / "release-manifest.toml"
 
 
 def build_inputs(
@@ -960,7 +964,11 @@ def _selftest() -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", default=None, help="workspace root")
-    parser.add_argument("--manifest", default=None, help="workspace-manifest.toml")
+    parser.add_argument(
+        "--manifest",
+        default=None,
+        help="repository set manifest (default: release-manifest.toml next to this script)",
+    )
     parser.add_argument(
         "--strict", action="store_true", help="treat warnings as failures"
     )

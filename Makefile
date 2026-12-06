@@ -9,12 +9,12 @@
 # ============================================================
 SHELL := /usr/bin/env bash
 
-# The workspace root and the manifest of the team workspace (the SSOT of the
-# set lives in the umbrella, not in devtools). Overridden for an ephemeral
+# The workspace root and the manifest of the project's repository set (owned
+# here, DF-002 D1: release-manifest.toml). Overridden for an ephemeral
 # workspace:
 #   make plan-check WORKSPACE=/path/to/ws [MANIFEST=/path/to/manifest.toml]
 WORKSPACE ?= ..
-MANIFEST ?= $(WORKSPACE)/ai-orchestrators-workspace/workspace-manifest.toml
+MANIFEST ?= $(CURDIR)/release-manifest.toml
 
 .DEFAULT_GOAL := help
 .PHONY: help status fetch pull dirty branches bootstrap drift graph-drift plan-check plan-check-selftest todo-context todo-work plan-check-fixture inbox issues morning evening snapshot fleet-report today salvage config-policy install arch-freshness arch-freshness-read behaviour-run spec-loop behaviour-console behaviour-tasks brief-propose brief-approve accept-pr preflight edge-check selfcheck selfcheck-dogfood criteria-close conductor sandbox-admit act-barrier

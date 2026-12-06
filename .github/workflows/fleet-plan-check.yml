@@ -42,11 +42,8 @@ jobs:
         id: fleet
         run: |
           mkdir -p out
-          git clone --quiet --depth 1 \
-            https://github.com/andrei-shtanakov/ai-orchestrators-workspace.git \
-            "$RUNNER_TEMP/ws/ai-orchestrators-workspace"
           python3 ./clone_fleet.py \
-            --manifest "$RUNNER_TEMP/ws/ai-orchestrators-workspace/workspace-manifest.toml" \
+            --manifest release-manifest.toml \
             --root "$RUNNER_TEMP/ws" --https --depth 1 | tee out/clone.log
           clone_exit=${PIPESTATUS[0]}
           # tee маскирует exit скрипта; частично склонированный флот обязан
