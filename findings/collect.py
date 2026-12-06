@@ -82,7 +82,6 @@ def open_pr(
     vault: Path, summary: store.Summary, now: dt.datetime, run: Run = _run
 ) -> str:
     """Commit `findings/` on a new branch, push it, open one PR; return its URL."""
-    branch = f"findings/{now:%Y-%m-%d-%H%M}"
     body = (
         f"Collected {now:%Y-%m-%d %H:%M} UTC by `findings.collect` (DF-024).\n\n"
         f"- new findings: {', '.join(summary.new) or 'none'}\n"
@@ -91,16 +90,35 @@ def open_pr(
         "Fact fields come from machine signals. Interpretation is empty: "
         "triage is a separate PR.\n"
     )
+    return vault_pr(
+        vault,
+        branch=f"findings/{now:%Y-%m-%d-%H%M}",
+        paths=[FINDINGS_DIR],
+        title=f"findings: collected {now:%Y-%m-%d %H:%M}",
+        body=body,
+        run=run,
+    )
+
+
+def vault_pr(
+    vault: Path,
+    *,
+    branch: str,
+    paths: list[str],
+    title: str,
+    body: str,
+    run: Run = _run,
+) -> str:
+    """Commit `paths` on a new branch of `vault`, push, open a PR; return its URL."""
     base = _ok(run(["git", "rev-parse", "--abbrev-ref", "HEAD"], vault)).strip()
     steps = [
         ["git", "switch", "-c", branch],
-        ["git", "add", FINDINGS_DIR],
-        ["git", "commit", "-m", f"findings: collected {now:%Y-%m-%d}"],
+        ["git", "add", "--", *paths],
+        ["git", "commit", "-m", title],
         ["git", "push", "-u", "origin", branch],
     ]
     for argv in steps:
         _ok(run(argv, vault))
-    title = f"findings: collected {now:%Y-%m-%d %H:%M}"
     return _ok(
         run(
             [
