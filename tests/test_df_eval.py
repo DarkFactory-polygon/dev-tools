@@ -557,3 +557,27 @@ def test_popen_interrupt_stops_the_process_group() -> None:
     assert proc.poll() is None
     proc.interrupt()
     assert proc.wait() != 0
+
+
+def test_popen_interrupt_escalates_to_sigkill(monkeypatch) -> None:
+    monkeypatch.setattr(review, "STOP_GRACE_S", 0.3)
+    monkeypatch.setattr(review, "KILL_GRACE_S", 0.3)
+    proc = review._Popen(["sh", "-c", "trap '' INT TERM; sleep 30"])
+    import time
+
+    time.sleep(0.2)  # let the trap install
+    proc.interrupt()
+    assert proc.poll() is not None
+
+
+def test_usage_path_outside_the_run_dir_is_unpriced(tmp_path: Path) -> None:
+    out = tmp_path / "run"
+    rep = out / "cases" / "c" / "v" / "1"
+    rep.mkdir(parents=True)
+    (tmp_path / "usage.json").write_text(json.dumps({"total_cost_usd": 9.0}))
+    for usage in ("../usage.json", str(tmp_path / "usage.json"), 7):
+        (rep / "result.json").write_text(json.dumps({"usage_path": usage}))
+        assert review._cost(rep / "result.json", out) is None
+    (out / "u.json").write_text(json.dumps({"total_cost_usd": 0.5}))
+    (rep / "result.json").write_text(json.dumps({"usage_path": "u.json"}))
+    assert review._cost(rep / "result.json", out) == 0.5

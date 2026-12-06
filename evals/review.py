@@ -28,7 +28,8 @@ from evals.variant import Variant
 
 TOOL = "review-eval"
 POLL_S = 2.0
-STOP_GRACE_S = 60.0
+STOP_GRACE_S = 60.0  # after SIGINT, then SIGTERM
+KILL_GRACE_S = 10.0  # after SIGTERM, then SIGKILL
 
 
 class SuiteError(Exception):
@@ -73,10 +74,19 @@ class _Popen:
             os.killpg(self.p.pid, signal.SIGINT)
         except ProcessLookupError:
             return
-        try:
-            self.p.wait(timeout=STOP_GRACE_S)
-        except subprocess.TimeoutExpired:
-            os.killpg(self.p.pid, signal.SIGTERM)
+        for sig, grace in (
+            (signal.SIGTERM, STOP_GRACE_S),
+            (signal.SIGKILL, KILL_GRACE_S),
+        ):
+            try:
+                self.p.wait(timeout=grace)
+                return
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(self.p.pid, sig)
+                except ProcessLookupError:
+                    return
+        self.p.wait()  # SIGKILL cannot be ignored
 
     def wait(self) -> int:
         return self.p.wait()
@@ -100,11 +110,12 @@ def _cost(result: Path, out: Path) -> float | None:
     except (OSError, ValueError):
         return None
     usage = data.get("usage_path") if isinstance(data, dict) else None
-    if not usage:
+    if not isinstance(usage, str) or not usage:
         return None
-    path = Path(usage)
-    if not path.is_absolute():
-        path = out / path
+    root = out.resolve()
+    path = (root / usage).resolve()  # an absolute usage_path replaces root
+    if not path.is_relative_to(root):  # review-eval writes it under the run dir
+        return None
     try:
         cost = json.loads(path.read_text(encoding="utf-8")).get("total_cost_usd")
     except (OSError, ValueError, AttributeError):
