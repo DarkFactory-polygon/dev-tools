@@ -199,7 +199,7 @@ again. Exit 0. `cases_run` has both cases, `spent_usd` 0.066993 (=
 usage.json), `overrun` true, `stopped_by` null. **Pass.**
 
 Nit: the message prints a 0.001 budget as `0.00` (`.2f` in
-`evals/budget.py:47`).
+`evals/budget.py:48`).
 
 Total spend for the re-run (R1–R3): about 0.126 USD. The whole acceptance
 cost about 0.30 USD.
