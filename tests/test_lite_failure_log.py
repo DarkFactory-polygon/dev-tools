@@ -203,3 +203,41 @@ def test_stale_interview_stop_reason_is_not_cause(runs_root: Path, tmp_path) -> 
     (d / "run.json").write_text(json.dumps(raw), encoding="utf-8")
     tail = ["прогон r3: brief_ready", "шаг завершился с кодом 1", "дальше: x"]
     assert fl.cause_from(None, ["r3"], tail) == "шаг завершился с кодом 1"
+
+
+def test_write_appends_history(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    first, second = _rec(cause="one"), _rec(cause="two", exit_code=3)
+    fl.write(tmp_path, first)
+    fl.write(tmp_path, second)
+    assert fl.load(tmp_path) == second
+    assert fl.load_history(tmp_path) == [first, second]
+    assert fl.history_path(tmp_path).parent == fl.record_path(tmp_path).parent
+
+
+def test_history_is_capped(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setattr(fl, "HISTORY_CAP", 3)
+    for i in range(5):
+        fl.write(tmp_path, _rec(cause=str(i)))
+    assert [r.cause for r in fl.load_history(tmp_path)] == ["2", "3", "4"]
+
+
+def test_history_skips_broken_lines_and_missing_file(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    assert fl.load_history(tmp_path) == []
+    fl.write(tmp_path, _rec(cause="ok"))
+    path = fl.history_path(tmp_path)
+    path.write_text("{\n" + path.read_text(encoding="utf-8"), encoding="utf-8")
+    assert [r.cause for r in fl.load_history(tmp_path)] == ["ok"]
+
+
+def test_history_write_failure_keeps_last(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    fl.write(tmp_path, _rec(cause="first"))
+    fl.history_path(tmp_path).unlink()
+    fl.history_path(tmp_path).mkdir()  # a directory in its place: write fails
+    fl.write(tmp_path, _rec(cause="second"))
+    assert fl.load(tmp_path).cause == "second"  # type: ignore[union-attr]
