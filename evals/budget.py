@@ -45,7 +45,7 @@ class SoftBudget:
         self.overrun = True
         if not first:
             return True
-        msg = f"Budget {self.limit_usd:.2f} USD exceeded (spent {self.spent_usd:.2f})."
+        msg = f"Budget {self.limit_usd:g} USD exceeded (spent {self.spent_usd:.4f})."
         self.warnings.append(msg)
         print(f"df-eval: {msg}", file=sys.stderr)
         answer = self.ask(f"{msg} Stop now? [y/N] ")

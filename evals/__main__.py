@@ -221,11 +221,14 @@ def steward_rev(root: Path = ROOT) -> str | None:
 
 
 def kit_under_test(out: Path) -> object:
-    """The kit (and its prompt) review-eval measured, from its own run.json."""
+    """The kit (and its prompt) review-eval measured: `kit` of its run.json.
+
+    Distinct from `steward_rev`, the installed steward that provides
+    `review-eval`: the kit comes from `--steward-root` (or review-eval's
+    default) and may be another commit.
+    """
     try:
-        return json.loads((out / "run.json").read_text(encoding="utf-8")).get(
-            "kit_under_test"
-        )
+        return json.loads((out / "run.json").read_text(encoding="utf-8")).get("kit")
     except (OSError, ValueError, AttributeError):
         return None
 
