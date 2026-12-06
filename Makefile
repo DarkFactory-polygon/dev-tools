@@ -14,10 +14,11 @@ SHELL := /usr/bin/env bash
 # workspace:
 #   make plan-check WORKSPACE=/path/to/ws [MANIFEST=/path/to/manifest.toml]
 WORKSPACE ?= ..
+VAULT ?= $(WORKSPACE)/darkfactory-vault
 MANIFEST ?= $(CURDIR)/release-manifest.toml
 
 .DEFAULT_GOAL := help
-.PHONY: help status fetch pull dirty branches bootstrap drift graph-drift plan-check plan-check-selftest todo-context todo-work plan-check-fixture inbox issues morning evening snapshot fleet-report today salvage config-policy install arch-freshness arch-freshness-read behaviour-run spec-loop behaviour-console behaviour-tasks brief-propose brief-approve accept-pr preflight edge-check selfcheck selfcheck-dogfood criteria-close conductor sandbox-admit act-barrier
+.PHONY: help status fetch pull dirty branches bootstrap drift graph-drift plan-check plan-check-selftest findings-check todo-context todo-work plan-check-fixture inbox issues morning evening snapshot fleet-report today salvage config-policy install arch-freshness arch-freshness-read behaviour-run spec-loop behaviour-console behaviour-tasks brief-propose brief-approve accept-pr preflight edge-check selfcheck selfcheck-dogfood criteria-close conductor sandbox-admit act-barrier
 
 help:
 	@echo "Targets:"
@@ -30,6 +31,7 @@ help:
 	@echo "  make drift       — diff of the vendored obs.py and the report_benchmark schema"
 	@echo "  make graph-drift — the prograph graph ↔ the integration map of the registry"
 	@echo "  make plan-check  — the cross-repo TODO/@blocked_by graph (uv + Python 3.12; WORKSPACE=/path for another workspace)"
+	@echo "  make findings-check — vault findings against finding/v1 (VAULT=/path, BASE=<ref> to check a PR)"
 	@echo "  make plan-check-selftest — self-test of the checker policy, without a workspace"
 	@echo "  make plan-check-fixture  — the checker verdict on a synthetic workspace (clean=0, stale=1)"
 	@echo "  make inbox       — incoming cross-repo requests (issues with the inbox label; uv + Python 3.12)"
@@ -76,6 +78,7 @@ drift:       ; @./check-contract-drift.sh
 graph-drift: ; @python3 ./check-graph-registry-drift.py
 plan-check:  ; @uv run --frozen python ./check-plan-fields.py --root $(WORKSPACE) --manifest $(MANIFEST)
 plan-check-selftest: ; @uv run --frozen python ./check-plan-fields.py --selftest
+findings-check: ; @uv run --frozen python -m findings.check --vault $(VAULT) $(if $(BASE),--base $(BASE))
 criteria-close: ; @uv run --frozen python -m governance.criteria_close $(ARGS)
 sandbox-admit: ; @uv run --frozen python -m governance.sandbox admit $(ARGS)
 plan-check-fixture:  ; @uv run --frozen pytest tests/test_plan_check_fixture.py -q
