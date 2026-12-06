@@ -3051,9 +3051,9 @@ slice has its own slice-spec/plan pair.
 > and before Task 19.
 
 - [x] Part A — the pure core `governance/act_*` (Tasks 1–10, 5a), PR → merge by a human (authority-root) — devtools#613 (06bed62); the result and the obligations of part B — `docs/superpowers/plans/2026-10-12-approval-act-review-part-a-notes.md` @owner:github:andrei-shtanakov @id:approval-act-core @epic:eco.dark-factory
-- [ ] Part H — the human's steps: H1 (`approval-policy`: `modes.yaml`, `actors.yaml`, `AUTHORIZED_MERGER_ACCOUNTS`, rebase-merge switched off, ruleset; the stand `df-roles-probe-policy`, `df-roles-probe-devtools`), H2 (bootstrap `contracts/approval-policy-source/v2/`) @owner:github:andrei-shtanakov @id:approval-act-human-setup @epic:eco.dark-factory @blocked_by:todo://devtools/approval-act-core
+- [ ] Part H — the human's steps: H1 (`approval-policy`: `modes.yaml`, `actors.yaml`, `AUTHORIZED_MERGER_ACCOUNTS`, rebase-merge switched off, ruleset; the stand `df-roles-probe-policy`, `df-roles-probe-devtools`), H2 (bootstrap `contracts/approval-policy-source/v2/`) @owner:github:andrei-shtanakov @id:approval-act-human-setup @epic:eco.dark-factory
 - [x] Part B — node integration (Tasks 11–16, 12a, 13a, 15a); gates: the M0 release → detailing the tasks by the actual API → review of the updated plan → implementation @owner:github:andrei-shtanakov @id:approval-act-node @epic:eco.dark-factory @blocked_by:todo://steward/approval-facts-v3 @blocked_by:todo://devtools/approval-act-human-setup
-- [ ] Part C — the `review/v1` brief path (Task 17) @owner:github:andrei-shtanakov @id:approval-act-brief @epic:eco.dark-factory @blocked_by:todo://discovery/approve-review-v1 @blocked_by:todo://devtools/approval-act-node
+- [ ] Part C — the `review/v1` brief path (Task 17) @owner:github:andrei-shtanakov @id:approval-act-brief @epic:eco.dark-factory @blocked_by:todo://discovery/approve-review-v1
 - [ ] Part D — live acceptance M3 (Task 18): the stand, then a real product; destructive scenarios — only on the stand under the conditions of Task 18 @owner:github:andrei-shtanakov @id:approval-act-acceptance-m3 @epic:eco.dark-factory @blocked_by:todo://devtools/approval-act-brief
       Integration review of part B (02.11, deferred): the forge clock is ahead by more than
       8 s — code 2 "the clocks disagree", in `_open` — `waiting_human_approval` until the second
@@ -3269,7 +3269,7 @@ slice has its own slice-spec/plan pair.
 ## dfl — the interview as a conversation (devtools#748)
 
 - [x] `lite/interview_probe.py` → a public command for viewing a discovery session instead of importing the internal API (`effective_entries`, `entry_holders`, `readiness`, the private `_answered_coverage_keys`, `FRAMES`) — done in #763 (`discovery show`, discovery PR #72; the probe is removed) @owner:github:andrei-shtanakov @epic:eco.dark-factory @id:dfl-interview-probe-public-api
-- [ ] a short question set of the customer frame for a feature (devtools#816) @blocked_by:todo://discovery/customer-frame-short-set @owner:github:andrei-shtanakov @id:customer-frame-short-set-wait
+- [ ] a short question set of the customer frame for a feature (devtools#816): discovery delivered `start --profile feature` (discovery PR #88, `todo://discovery/customer-frame-short-set`); `Ops.discovery_start` does not pass `--profile` yet @owner:github:andrei-shtanakov @id:customer-frame-short-set-wait
 
 ## Re-vendor of the discovery contract v1.3 (inbox devtools#773)
 
