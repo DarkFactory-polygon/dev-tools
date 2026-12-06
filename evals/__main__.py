@@ -10,8 +10,8 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
-import re
 import sys
+import tomllib
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -81,6 +81,10 @@ def parser() -> argparse.ArgumentParser:
 def cmd_run(
     args: argparse.Namespace, budget: SoftBudget | None = None, execute=None, agent=None
 ) -> int:
+    clash = _foreign_run(args.out, args.suite, args.variant.label)
+    if clash:
+        print(f"df-eval: {clash}", file=sys.stderr)
+        return 2
     budget = budget or SoftBudget(args.budget_usd)
     cases = [c for c in (args.cases or "").split(",") if c] or None
     started = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
@@ -175,16 +179,32 @@ def _run_edge_triage(args, cases, budget, agent):
     return all_cases, done, code, {"corpus_digest": digest}
 
 
-_STEWARD_REV = re.compile(r'^steward = \{[^}]*rev = "([0-9a-f]{7,40})"', re.MULTILINE)
+def _foreign_run(out: Path, suite: str, label: str) -> str | None:
+    """Why `out` holds another run (one variant per run directory), or None."""
+    path = out / MANIFEST
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        have = (data["suite"], data["variant"]["label"])
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return f"{path} exists but is unreadable ({exc}); use a new --out"
+    if have != (suite, label):
+        return (
+            f"{out} holds a {have[0]} run of {have[1]}; one variant per run"
+            f" directory, use a new --out for {suite} {label}"
+        )
+    return None
 
 
 def steward_rev(root: Path = ROOT) -> str | None:
     """The steward commit pinned in pyproject: the installed `review-eval`."""
     try:
-        m = _STEWARD_REV.search((root / "pyproject.toml").read_text(encoding="utf-8"))
-    except OSError:
+        data = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+        rev = data["tool"]["uv"]["sources"]["steward"]["rev"]
+    except (OSError, tomllib.TOMLDecodeError, KeyError, TypeError):
         return None
-    return m.group(1) if m else None
+    return rev if isinstance(rev, str) else None
 
 
 def kit_under_test(out: Path) -> object:
