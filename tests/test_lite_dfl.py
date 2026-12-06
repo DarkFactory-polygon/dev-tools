@@ -908,6 +908,38 @@ def test_report_routed_before_test_mode(env: Env, monkeypatch) -> None:
     assert fl.load(env.tmp / "target") is None  # отказ report не пишет запись
 
 
+def test_report_kind_builds_a_finding(env: Env, monkeypatch) -> None:
+    seen: list[object] = []
+
+    def fake_report(cwd: Path, *, print_only: bool, finding=None, **_kw) -> int:
+        seen.append(finding)
+        return 0
+
+    monkeypatch.setattr(dfl, "run_report", fake_report)
+    monkeypatch.setattr(dfl, "_origin_slug", lambda cwd: "me/app")
+    argv = ["report", "--kind", "problem", "--message", "m", "--evidence", "a:1"]
+    assert env.run(*argv) == 0
+    (finding,) = seen
+    assert finding.kind == "problem"
+    assert finding.evidence == ("a:1",)
+    assert finding.cwd_repo == "me/app"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ("report", "--message", "m"),
+        ("report", "--evidence", "a:1"),
+        ("report", "--kind", "problem"),
+        ("report", "--kind", "problem", "--message", "m", "--with-log"),
+    ],
+)
+def test_report_kind_argument_errors(env: Env, monkeypatch, argv, capsys) -> None:
+    monkeypatch.setattr(dfl, "run_report", lambda *a, **k: 0)
+    assert env.run(*argv) == 2
+    assert "dfl report" in capsys.readouterr().err
+
+
 def test_report_failure_has_no_report_hint(env: Env, monkeypatch, capsys) -> None:
     monkeypatch.setattr(dfl, "run_report", lambda cwd, *, print_only, with_log: 2)
     assert env.run("report") == 2

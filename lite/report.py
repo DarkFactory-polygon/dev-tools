@@ -5,6 +5,13 @@
 репо devtools, из которого установлен `dfl` (его `origin`), — после показа и
 подтверждения коллегой. Спека
 `docs/superpowers/specs/2026-11-12-dfl-report-design.md`.
+
+Findings (DF-024 in `darkfactory-vault`, devtools#20): every report is
+labelled `finding`, `kind:<kind>` and a scope — `scope:darkfactory` for a
+repo of the project (the devtools origin and the components of
+`lite/components.toml`), otherwise `scope:product` + `product:<slug>`.
+`dfl report --kind problem|opportunity --message …` sends a manual finding
+from any repo; evidence goes as references, never file contents.
 """
 
 from __future__ import annotations
@@ -17,7 +24,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from governance import df_config
@@ -79,6 +86,11 @@ _NORMALIZE = (
 )
 _TOOLS = ("claude", "gh", "uv", "git")
 
+KINDS = ("problem", "opportunity")
+FINDING_LABEL = "finding"
+EVIDENCE_LIMIT = 300
+_SLUG_JUNK = re.compile(r"[^a-z0-9._-]+")
+
 
 @dataclass(frozen=True)
 class Facts:
@@ -96,6 +108,17 @@ class Report:
     title: str
     body: str
     fp: str
+    labels: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Finding:
+    """A manual finding: what was seen, in which repo, with which references."""
+
+    kind: str
+    message: str
+    evidence: tuple[str, ...]
+    cwd_repo: str
 
 
 def normalize(text: str) -> str:
@@ -128,6 +151,90 @@ def redact(text: str, home: Path) -> str:
 def _at(match: re.Match[str]) -> str:
     """Для userinfo URL `@` входит в совпадение — вернуть его."""
     return "@" if match.group(0).endswith("@") else ""
+
+
+def labels_for(cwd_repo: str, kind: str, project: set[str]) -> tuple[str, ...]:
+    """Labels of a report: `finding`, `kind:*` and the scope of `cwd_repo`.
+
+    `project` holds the lower-case `owner/name` slugs of DarkFactory repos;
+    any other repo, an unknown one included, is a product."""
+    head = (FINDING_LABEL, f"kind:{kind}")
+    if cwd_repo and cwd_repo.lower() in project:
+        return (*head, "scope:darkfactory")
+    return (*head, "scope:product", f"product:{product_slug(cwd_repo)}")
+
+
+def product_slug(cwd_repo: str) -> str:
+    """Label-safe product name: the repo name, lower case; none — `unknown`."""
+    name = cwd_repo.rsplit("/", 1)[-1].lower()
+    return _SLUG_JUNK.sub("-", name).strip("-") or "unknown"
+
+
+def project_slugs() -> set[str]:
+    """`owner/name` (lower case) of the devtools origin and of the components."""
+    out: set[str] = set()
+    try:
+        out.add(report_repo().lower())
+    except ReportError:
+        pass
+    try:
+        components = load_components()
+    except (OSError, ValueError, InstallError):
+        components = []
+    for comp in components:
+        try:
+            out.add(slug_from_url(comp.url).lower())
+        except TargetsError:
+            continue
+    return out
+
+
+def finding_fingerprint(finding: Finding) -> str:
+    """12 hex sha256 of kind, repo and the normalised first line of the message."""
+    first = (finding.message.strip().splitlines() or [""])[0]
+    key = "\n".join([finding.kind, finding.cwd_repo.lower(), normalize(first)])
+    return hashlib.sha256(key.encode()).hexdigest()[:12]
+
+
+def check_evidence(evidence: tuple[str, ...]) -> None:
+    """Evidence are references (path, sha, URL): one line, bounded length."""
+    for ref in evidence:
+        if "\n" in ref or not ref.strip() or len(ref) > EVIDENCE_LIMIT:
+            raise ReportError(
+                t(
+                    "--evidence не ссылка: {ref!r} — дайте путь, sha или URL "
+                    "в одну строку до {n} знаков, не содержимое файла"
+                ).format(n=EVIDENCE_LIMIT, ref=ref[:60])
+            )
+
+
+def build_finding(finding: Finding, facts: Facts) -> Report:
+    """Title and Markdown body of a manual finding (redacted), with fingerprint."""
+    fp = finding_fingerprint(finding)
+    home = Path.home()
+    first = (finding.message.strip().splitlines() or [""])[0]
+    summary = _inert(redact(first, home))
+    title = f"[finding] {finding.kind}: {summary[:TITLE_CAUSE]} (fp {fp})"
+    message = redact(finding.message.strip(), home).splitlines()
+    fence = "`" * max(3, _longest_backticks(message) + 1)
+    lines = [
+        t("**Вид:** `{kind}`, репо `{repo}`").format(
+            kind=finding.kind, repo=finding.cwd_repo or t("неизвестно")
+        ),
+        "",
+        t("## Что замечено"),
+        "",
+        fence,
+        *message,
+        fence,
+        "",
+        t("## Ссылки"),
+        "",
+    ]
+    refs = [f"- {_code(redact(ref, home))}" for ref in finding.evidence]
+    lines += refs or [t("нет")]
+    body = "\n".join(lines) + "\n\n" + redact(_foot(facts), home) + f"\n\nfp {fp}\n"
+    return Report(title=title, body=body[:BODY_LIMIT], fp=fp)
 
 
 def tail_lines(rec: FailureRecord, *, with_log: bool = False) -> list[str]:
@@ -362,6 +469,12 @@ LOG_WARNING = (
     "репо (код, имена файлов и PR); скрыты только известные формы секретов и "
     "домашний каталог — перечитайте отчёт выше перед отправкой"
 )
+FINDING_WARNING = (
+    "находка уйдёт ПУБЛИЧНО; скрыты только известные формы секретов и "
+    "домашний каталог — перечитайте её выше; из закрытого продукта давайте "
+    "ссылки, не содержимое"
+)
+LABELS_FAILED = "метки не поставлены ({reason}); поставьте вручную: {labels}"
 WITH_LOG_HINT = (
     "полный вывод дочерних процессов (git, gh, ревью) из лога в отчёт не "
     "включён; добавить: dfl report --with-log"
@@ -399,6 +512,7 @@ def run_report(
     *,
     print_only: bool,
     with_log: bool = False,
+    finding: Finding | None = None,
     gh: Gh = real_gh,
     ask: Callable[[str], str | None] | None = None,
     is_tty: Callable[[], bool] = sys.stdin.isatty,
@@ -406,9 +520,14 @@ def run_report(
     """`dfl report`: показать отчёт; после «y» в терминале — issue или комментарий.
 
     `with_log` — хвост из лога вызова, с выводом дочерних процессов.
+    `finding` — a manual finding instead of the last failure.
 
     Отказ (нет терминала, ошибка `gh`) — блок `refusal` в stderr, код 2."""
     try:
+        if finding is not None:
+            return _report_finding(
+                finding, print_only, gh, ask or _terminal_ask, is_tty
+            )
         return _report(cwd, print_only, with_log, gh, ask or _terminal_ask, is_tty)
     except ReportError as exc:
         print(refusal("dfl report", str(exc)), file=sys.stderr)
@@ -438,6 +557,45 @@ def _report(
         print(f"\n{t(WITH_LOG_HINT)}")
     if print_only:
         return 0
+    _need_tty(is_tty)
+    rep = replace(rep, labels=labels_for(rec.cwd_repo, "problem", project_slugs()))
+    from_log = with_log and has_log_tail(rec)
+    return _deliver(rep, t(LOG_WARNING if from_log else PUBLIC_WARNING), gh, ask)
+
+
+def _report_finding(
+    finding: Finding,
+    print_only: bool,
+    gh: Gh,
+    ask: Callable[[str], str | None],
+    is_tty: Callable[[], bool],
+) -> int:
+    check_evidence(finding.evidence)
+    rep = build_finding(finding, collect_facts(_NO_RECORD))
+    print(f"{rep.title}\n\n{rep.body}")
+    if print_only:
+        return 0
+    _need_tty(is_tty)
+    rep = replace(
+        rep, labels=labels_for(finding.cwd_repo, finding.kind, project_slugs())
+    )
+    return _deliver(rep, t(FINDING_WARNING), gh, ask)
+
+
+_NO_RECORD = FailureRecord(
+    command="",
+    argv=[],
+    exit_code=0,
+    time="",
+    output_tail=[],
+    run_ids=[],
+    runs_note="",
+    cwd_repo="",
+    cause="",
+)
+
+
+def _need_tty(is_tty: Callable[[], bool]) -> None:
     if not is_tty():
         raise ReportError(
             t(
@@ -445,11 +603,16 @@ def _report(
                 "подтвердите отправку в терминале или используйте dfl report --print"
             )
         )
+
+
+def _deliver(
+    rep: Report, warning: str, gh: Gh, ask: Callable[[str], str | None]
+) -> int:
+    """Ask, then open an issue or comment on the duplicate, then label it."""
     repo = report_repo()
     profile = _profile()
     duplicate = _find_duplicate(rep, repo, gh, profile)
-    from_log = with_log and has_log_tail(rec)
-    print(f"\n{t(LOG_WARNING if from_log else PUBLIC_WARNING)}")
+    print(f"\n{warning}")
     question = (
         t("Добавить комментарий к {url}? [y/N] ").format(url=duplicate[1])
         if duplicate
@@ -464,13 +627,44 @@ def _report(
         print(t("не отправлено"))
         return 0
     if duplicate:
-        argv = ["issue", "comment", str(duplicate[0]), "-R", repo]
+        number = duplicate[0]
+        argv = ["issue", "comment", str(number), "-R", repo]
         url = _gh_ok(gh, [*argv, "--body-file", "-"], profile, rep.body)
     else:
         argv = ["issue", "create", "-R", repo, "--title", rep.title]
         url = _gh_ok(gh, [*argv, "--body-file", "-"], profile, rep.body)
+        number = _issue_number(url)
     print(t("отправлено: {url}").format(url=url))
+    if rep.labels:
+        _label(gh, repo, number, rep.labels, profile)
     return 0
+
+
+def _issue_number(url: str) -> int | None:
+    match = re.search(r"/issues/(\d+)", url)
+    return int(match.group(1)) if match else None
+
+
+def _label(
+    gh: Gh, repo: str, number: int | None, labels: tuple[str, ...], profile: Path | None
+) -> None:
+    """Best effort: create missing labels, add them; a failure is one line.
+
+    The report is already delivered, so a labelling failure (no write access,
+    no network) never turns it into an error."""
+    names = ",".join(labels)
+    if number is None:
+        print(t(LABELS_FAILED).format(reason=t("номер issue не найден"), labels=names))
+        return
+    for label in labels:  # an existing label fails here, and that is fine
+        gh(["label", "create", label, "-R", repo], profile, None)
+    done = gh(
+        ["issue", "edit", str(number), "-R", repo, "--add-label", names], profile, None
+    )
+    if done.returncode != 0:
+        detail = (done.stderr or done.stdout or "").strip().splitlines()
+        reason = detail[-1] if detail else t("код {code}").format(code=done.returncode)
+        print(t(LABELS_FAILED).format(reason=reason, labels=names))
 
 
 def _find_duplicate(

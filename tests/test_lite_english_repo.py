@@ -636,7 +636,7 @@ def _send(
 def test_report_send_english(failed: Path, en: None, capsys) -> None:
     gh = ReportGh()
     code, asked = _send(failed, gh)
-    assert code == 0 and gh.verbs() == ["issue list", "issue create"]
+    assert code == 0 and gh.verbs()[:2] == ["issue list", "issue create"]
     assert asked == ["Send to o/devtools as a public issue? [y/N] "]
     out = capsys.readouterr().out
     assert "the report will be PUBLIC" in out and f"sent: {ISSUE}" in out
@@ -733,7 +733,7 @@ def test_report_yes_words_in_both_languages(
     gh = ReportGh()
     with i18n.language(lang):
         assert _send(failed, gh, answer=answer)[0] == 0
-    assert gh.verbs()[-1] == "issue create"
+    assert "issue create" in gh.verbs()
 
 
 def test_report_broken_input_message_english(

@@ -239,7 +239,7 @@ def test_report_no_tty_refuses_without_sending(failed: Path, capsys) -> None:
 def test_report_confirm_creates_issue(failed: Path, tmp_path: Path, capsys) -> None:
     gh = FakeGh()
     assert _report(failed, gh) == 0
-    assert gh.verbs() == ["issue list", "issue create"]
+    assert gh.verbs()[:2] == ["issue list", "issue create"]
     argv, profile, body = gh.calls[1]
     assert argv[argv.index("-R") + 1] == "o/devtools"
     assert profile == tmp_path / "gh-human"
@@ -263,7 +263,7 @@ def test_report_duplicate_goes_to_comment(failed: Path, capsys) -> None:
         is_tty=lambda: True,
     )
     assert code == 0
-    assert gh.verbs() == ["issue list", "issue comment"]
+    assert gh.verbs()[:2] == ["issue list", "issue comment"]
     assert ISSUE in asked[0]
 
 
@@ -274,7 +274,7 @@ def test_report_ignores_listing_with_other_fp(failed: Path) -> None:
         ]
     )
     assert _report(failed, gh) == 0
-    assert gh.verbs() == ["issue list", "issue create"]
+    assert gh.verbs()[:2] == ["issue list", "issue create"]
 
 
 def test_report_decline_sends_nothing(failed: Path, capsys) -> None:
@@ -288,7 +288,7 @@ def test_report_decline_sends_nothing(failed: Path, capsys) -> None:
 def test_report_yes_answers(failed: Path, answer: str) -> None:
     gh = FakeGh()
     assert _report(failed, gh, answer=answer) == 0
-    assert gh.verbs()[-1] == "issue create"
+    assert "issue create" in gh.verbs()
 
 
 def test_report_gh_failure_suggests_print(failed: Path, capsys) -> None:
@@ -619,3 +619,136 @@ def test_print_with_log_flag_includes_log(tmp_path: Path, monkeypatch, capsys) -
     assert rp.run_report(tmp_path, print_only=True, with_log=True) == 0
     out = capsys.readouterr().out
     assert "child-line" in out and rp.WITH_LOG_HINT not in out
+
+
+# --- findings: labels and manual mode (DF-024, devtools#20) ---
+
+PROJECT = {"o/devtools", "darkfactory-polygon/spec-runner"}
+
+
+def test_labels_for_project_repo_is_darkfactory_scope() -> None:
+    assert rp.labels_for("DarkFactory-polygon/spec-runner", "problem", PROJECT) == (
+        "finding",
+        "kind:problem",
+        "scope:darkfactory",
+    )
+
+
+def test_labels_for_other_repo_is_product_scope() -> None:
+    assert rp.labels_for("me/My App!", "opportunity", PROJECT) == (
+        "finding",
+        "kind:opportunity",
+        "scope:product",
+        "product:my-app",
+    )
+    assert rp.labels_for("", "problem", PROJECT)[-1] == "product:unknown"
+
+
+def test_project_slugs_include_origin_and_components(monkeypatch) -> None:
+    monkeypatch.setattr(rp, "report_repo", lambda: "O/DevTools")
+    slugs = rp.project_slugs()
+    assert "o/devtools" in slugs
+    assert "darkfactory-polygon/spec-runner" in slugs
+
+
+def _label_calls(gh: FakeGh) -> list[list[str]]:
+    return [a for a, _, _ in gh.calls if a[:2] == ["issue", "edit"]]
+
+
+def test_failure_report_is_labelled_as_product(failed: Path) -> None:
+    gh = FakeGh()
+    assert _report(failed, gh) == 0
+    assert gh.verbs()[2:] == ["label create"] * 4 + ["issue edit"]
+    (edit,) = _label_calls(gh)
+    assert edit[2] == "7"
+    assert edit[-1] == "finding,kind:problem,scope:product,product:r"
+
+
+def test_label_failure_does_not_fail_the_report(failed: Path, capsys) -> None:
+    class NoEdit(FakeGh):
+        def __call__(self, argv, profile, body=None):
+            if argv[:2] == ["issue", "edit"]:
+                self.calls.append((list(argv), profile, body))
+                return subprocess.CompletedProcess(argv, 1, "", "no permission")
+            return super().__call__(argv, profile, body)
+
+    assert _report(failed, NoEdit()) == 0
+    assert "no permission" in capsys.readouterr().out
+
+
+FINDING = rp.Finding(
+    kind="opportunity",
+    message="retry the push on 502\nsecond line ghp_" + "q" * 36,
+    evidence=("me/app@abc1234:src/push.py:42", "https://example.com/run/1"),
+    cwd_repo="me/app",
+)
+
+
+def _send(
+    finding: rp.Finding, gh: FakeGh, *, print_only: bool = False, tty: bool = True
+) -> int:
+    return rp.run_report(
+        Path("."),
+        print_only=print_only,
+        finding=finding,
+        gh=gh,
+        ask=lambda _q: "y",
+        is_tty=lambda: tty,
+    )
+
+
+@pytest.fixture()
+def manual(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(rp, "_versions", lambda: {"devtools": "abc"})
+    monkeypatch.setattr(rp, "_profile", lambda: tmp_path / "gh-human")
+    monkeypatch.setattr(rp, "report_repo", lambda: "o/devtools")
+
+
+def test_finding_print_only_shows_redacted_report(manual, capsys) -> None:
+    gh = FakeGh()
+    assert _send(FINDING, gh, print_only=True) == 0
+    out = capsys.readouterr().out
+    assert "[finding] opportunity: retry the push on 502 (fp " in out
+    assert "ghp_" not in out
+    assert "src/push.py:42" in out
+    assert gh.calls == []
+
+
+def test_finding_creates_labelled_issue(manual, capsys) -> None:
+    gh = FakeGh()
+    assert _send(FINDING, gh) == 0
+    create = next(a for a, _, _ in gh.calls if a[:2] == ["issue", "create"])
+    assert create[create.index("--title") + 1].startswith("[finding] opportunity:")
+    (edit,) = _label_calls(gh)
+    assert edit[-1] == "finding,kind:opportunity,scope:product,product:app"
+    assert rp.FINDING_WARNING in capsys.readouterr().out
+
+
+def test_finding_repeat_comments_on_open_issue(manual) -> None:
+    fp = rp.finding_fingerprint(FINDING)
+    gh = FakeGh(listing=[{"number": 7, "url": ISSUE, "title": f"x (fp {fp})"}])
+    assert _send(FINDING, gh) == 0
+    assert gh.verbs()[:2] == ["issue list", "issue comment"]
+
+
+def test_finding_fingerprint_ignores_numbers_and_later_lines() -> None:
+    a = rp.Finding("problem", "push failed on PR #12\nmore", (), "me/app")
+    b = rp.Finding("problem", "push failed on PR #99\nother", (), "Me/App")
+    c = rp.Finding("opportunity", "push failed on PR #12", (), "me/app")
+    assert rp.finding_fingerprint(a) == rp.finding_fingerprint(b)
+    assert rp.finding_fingerprint(a) != rp.finding_fingerprint(c)
+
+
+@pytest.mark.parametrize("ref", ["line one\nline two", "", "x" * 301])
+def test_finding_evidence_must_be_a_reference(manual, ref, capsys) -> None:
+    gh = FakeGh()
+    finding = rp.Finding("problem", "m", (ref,), "me/app")
+    assert _send(finding, gh) == 2
+    assert "--evidence" in capsys.readouterr().err
+    assert gh.calls == []
+
+
+def test_finding_no_tty_refuses(manual) -> None:
+    gh = FakeGh()
+    assert _send(FINDING, gh, tty=False) == 2
+    assert gh.calls == []
