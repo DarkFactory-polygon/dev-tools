@@ -449,3 +449,26 @@ def test_edge_triage_run_defaults_to_the_repo_corpus() -> None:
         ["run", "--suite", "edge-triage", "--variant", "claude:x", "--out", "o"]
     )
     assert args.corpus is None
+
+
+def test_edge_triage_rejects_mistyped_fields(tmp_path: Path) -> None:
+    import yaml
+
+    corpus = tmp_path / "cases"
+    _case(corpus, "ET-0001")
+    path = corpus / "ET-0001.yaml"
+    raw = yaml.safe_load(path.read_text())
+    keep_str = [{**raw["expected"][0], "must_not_remove": "FR-01"}, raw["expected"][1]]
+    for bad, field in (
+        ({**raw, "expected": keep_str}, "must_not_remove"),
+        ({**raw, "annotation": "adjudicated"}, "annotation"),
+        ({**raw, "input": {**raw["input"], "nodes": ["design.md"]}}, "input.nodes"),
+        ({**raw, "input": {**raw["input"], "prior": "x"}}, "input.prior"),
+    ):
+        path.write_text(yaml.safe_dump(bad))
+        with pytest.raises(et.CaseError, match=field):
+            et.parse_case(path)
+
+
+def test_edge_triage_repo_corpus_is_an_empty_valid_corpus() -> None:
+    et.load(et.CORPUS)  # the shipped corpus loads; empty until slice 3 seeds it

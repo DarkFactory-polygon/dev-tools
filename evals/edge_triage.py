@@ -62,6 +62,15 @@ def _input_digest(raw: dict[str, Any]) -> str:
     return hashlib.sha256(blob).hexdigest()
 
 
+def _typed(cid: str, field: str, value: Any, kind: type) -> Any:
+    """An optional mapping/list field: absent is empty, another type an error."""
+    if value is None:
+        return kind()
+    if not isinstance(value, kind):
+        raise CaseError(f"{cid}: {field}: a {'mapping' if kind is dict else 'list'}")
+    return value
+
+
 def parse_case(path: Path) -> Case:
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -88,24 +97,27 @@ def parse_case(path: Path) -> Case:
             raise CaseError(f"{cid}: expected finding {no!r} out of 1..{len(findings)}")
         if kind not in KINDS:
             raise CaseError(f"{cid}: expected kind {kind!r} not in {KINDS}")
-        keep = e.get("must_not_remove") or []
-        expected.append(Expect(no, kind, tuple(str(k) for k in keep)))
+        keep = e.get("must_not_remove", [])
+        if not isinstance(keep, list) or not all(isinstance(k, str) for k in keep):
+            raise CaseError(f"{cid}: expected finding {no}: must_not_remove: strings")
+        expected.append(Expect(no, kind, tuple(keep)))
     numbers = [e.finding for e in expected]
     if sorted(numbers) != list(range(1, len(findings) + 1)):
         raise CaseError(
             f"{cid}: expected: exactly one entry per finding 1..{len(findings)},"
             f" got {sorted(numbers)}"
         )
-    status = (raw.get("annotation") or {}).get("status")
+    annotation = _typed(cid, "annotation", raw.get("annotation"), dict)
+    status = annotation.get("status")
     if status not in ("draft", "adjudicated"):
         raise CaseError(f"{cid}: annotation.status: draft | adjudicated")
     return Case(
         case_id=cid,
         source=str(raw.get("source") or "manual"),
         findings=tuple(findings),
-        nodes=dict(inp.get("nodes") or {}),
-        bases=dict(inp.get("bases") or {}),
-        prior=tuple(inp.get("prior") or []),
+        nodes=_typed(cid, "input.nodes", inp.get("nodes"), dict),
+        bases=_typed(cid, "input.bases", inp.get("bases"), dict),
+        prior=tuple(_typed(cid, "input.prior", inp.get("prior"), list)),
         expected=tuple(expected),
         adjudicated=status == "adjudicated",
         input_sha256=_input_digest(inp),
