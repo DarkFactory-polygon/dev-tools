@@ -81,6 +81,40 @@ def test_repo_authority_reads_claude_md(tmp_path: Path) -> None:
     assert repo_authority(tmp_path / "нет-такого") is None
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Merge: human",
+        "- Merge: human",
+        "* Merge: human",
+        "  - Merge:  human",
+        "- Merge: human (all PRs except vendor waves)",
+        "- Мерж: человек (все PR, кроме вендор-волн)",
+        "Мерж: человек",
+        "- Мерж: человек",
+    ],
+)
+def test_repo_authority_accepts_both_spellings(tmp_path: Path, line: str) -> None:
+    (tmp_path / "CLAUDE.md").write_text(f"## Git workflow\n{line}\n", encoding="utf-8")
+    assert repo_authority(tmp_path) == "human"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # the rule text of CLAUDE.md names the line in backticks: not a declaration
+        "  A human merge is opt-in: the line `Merge: human` in this section.\n",
+        "  the line\n  `Мерж: человек` in this section (NOT declared here)\n",
+        "- Merge: humans are slow\n",
+        "- Merge: agent\n",
+        "Mention of Merge: human mid-sentence\n",
+    ],
+)
+def test_repo_authority_ignores_mentions(tmp_path: Path, text: str) -> None:
+    (tmp_path / "CLAUDE.md").write_text(text, encoding="utf-8")
+    assert repo_authority(tmp_path) is None
+
+
 def test_ecosystem_default_is_agent() -> None:
     assert ecosystem_authority() == "agent"
 
@@ -92,6 +126,13 @@ def test_build_authority_only_tightens(tmp_path: Path) -> None:
     assert a.effective() == "human"
     b = build_authority(tmp_path / "пусто", run_override="human")
     assert b.run == "human" and b.effective() == "human"
+
+
+def test_build_authority_english_line_is_human(tmp_path: Path) -> None:
+    (tmp_path / "CLAUDE.md").write_text(
+        "## Git workflow\n- Merge: human\n", encoding="utf-8"
+    )
+    assert build_authority(tmp_path, run_override=None).effective() == "human"
 
 
 # --- проекция профиля на волну (sequential-node-approval S5, Task 3) ---

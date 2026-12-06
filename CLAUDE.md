@@ -242,7 +242,8 @@ The rule (SSOT): `../prograph-vault/authored/rules/cross-repo-waits.md`.
   agent/human (the audit `gh pr list --json mergedBy`), and would bypass the guards entirely.
   Request-changes or a review that has not arrived = `unknown` ⇒
   the merge is not performed, the PR is left to a human. A human merge is opt-in: the line
-  `Мерж: человек` in this section (NOT declared here) or `merge_policy`
+  `Merge: human` (the Russian `Мерж: человек` is read the same way) at the start of a line
+  in this section (NOT declared here) or `merge_policy`
   of the ecosystem config. A run declaration (`merge_authority: human`,
   ADR-ECO-008 D5) is the third, narrowest level: a run can tighten the policy
   to a human merge, it cannot loosen the repo override.
