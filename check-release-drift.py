@@ -2,9 +2,9 @@
 """check-release-drift.py — детектор релиз-дрифта intended ↔ observed (v0.2, hardened).
 
 Дом: devtools/. READ-ONLY по репо. Stdlib; на 3.10 — fallback на tomli
-(как devtools/discover_models.py). Запускать под тем же python, что остальные check-*.py.
+(как прочие check-*.py devtools). Запускать под тем же python, что остальные check-*.py.
 
-Шов тот же, что у check-agent-id-conformance.py / check-graph-registry-drift.py:
+Шов тот же, что у check-graph-registry-drift.py:
     intended = workspace-manifest.toml (зонтик, schema v0.3) — что ДОЛЖНО быть в наборе
     observed = git-теги + pyproject.version на диске  — что фактически
     drift    = список findings с severity + exit-code для CI-gate
@@ -36,9 +36,7 @@ from pathlib import Path
 
 try:
     import tomllib
-except (
-    ModuleNotFoundError
-):  # 3.10 fallback (pip install tomli) — как в devtools/discover_models.py
+except ModuleNotFoundError:  # 3.10 fallback (pip install tomli)
     import tomli as tomllib
 
 REQUIRED = (

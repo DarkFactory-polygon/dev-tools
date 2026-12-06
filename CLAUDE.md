@@ -23,10 +23,10 @@ Role boundaries (do not duplicate):
    ("what has changed since X") is `recent_changes.py` (stdlib-only: usable as a
    tool for Robin without a pydantic dependency). Do not merge them and do not "deduplicate" them.
    repos.sh is an interactive wrapper for a human, not a data source for reports.
-3. **Memory is prograph-vault.** fleet-check reports are intended for
-   `../prograph-vault/derived/fleet/` and are delivered by a PR. Registration of the
-   writer in the vault constitution is a separate ADR (until it is accepted, flag the PRs
-   for the maintainer).
+3. **Reports have no destination yet.** The fleet-check skill still targets
+   `../prograph-vault/derived/fleet/`, but `prograph-vault` is a frozen archive outside
+   the project (DF-020 in `darkfactory-vault`): do not deliver reports there. Where they
+   go in the project is not decided.
 4. **Planning is done with specs.** The agent writes up ecosystem development tasks as
    `tasks.md` specs for spec-runner in the repo that owns the changes; it does not execute them itself.
    The template is `templates/tasks-spec-template.md`, the process is the skill
@@ -47,8 +47,6 @@ Role boundaries (do not duplicate):
 | `r16_runner.py` | weekly freshness check of KB claims (R16, devtools#382): the audit `kb_freshness.py --target published` over the workspace clones, a receipt per the contract `contracts/r16-receipt/v1/`, a `kb-freshness` issue in prograph-vault from ai-prosto. It is executed on the VPS (`deploy/r16/`), not locally; the roots are `--workspace/--state-dir/--gh-config-dir/--host-label` or `R16_*`, the cycle time zone `Asia/Tbilisi` is fixed |
 | `spec_run_preflight.py` | preflight before a spec-runner run in a neighbour (`make preflight ARGS='--repo <r>'`): config against the reference, insteadOf https, unprefixed state DB, a live-smoke environment as in CI (retrospective 2026-09-02, lessons 4–5 devtools#110) |
 | `check-contract-drift.sh` | drift of vendored contracts |
-| `check-agent-id-conformance.py` | the ADR-ECO-003 invariants |
-| `check-catalog-fixtures.py` | owner QA of the SSOT set of catalog conformance fixtures (`contracts/catalog-conformance-fixtures/v1/`): reference V1–V7 + manifest |
 | `check-plan-fields.py` | the cross-repo `@blocked_by` graph — catches an item waiting for something already shipped (failure mode R-03) |
 | `check-arch-evidence-freshness.py` | drift of steward's vendored prograph schemas + freshness of the WS-005 evidence; `--read` — overdue ⇒ unknown |
 | `merge-pr.sh` | the only permitted path of an agent merge (ADR-ECO-011) — as a rule and defense-in-depth, not a security boundary: a deliberate bypass through the direct merge API is not prevented, the real boundary is only on the forge side (devtools#184); this includes `accept-pr` and S7 of the runner through `Ops.merge`; the script itself and its SSOT `contracts/approval-branches/` are harness paths (`_HARNESS_PREFIXES`): a PR that touches them is neither reviewed nor merged by the agent, otherwise the loop would execute the guard from the tree under check. A PR from a fork with `--delete-branch` is a refusal before the merge (the fork's branch lives in someone else's repo); the fourth categorical refusal is a diff touching authority-root paths (the list is the SSOT `contracts/authority-root/v1/paths.env`, the same one that `accept_pr` and the runner read): it checks the `ai-prosto` profile, refuses on candidate branches of a §I12 approval request and on the `human-merge-required` label (since ADR-ECO-011 D5 the finalize form is not a refusal: it is merged by `--approve-node` with a pin to its own envelope), merges with a direct `PUT /pulls/{n}/merge` with the head pin `sha=` (not `gh pr merge` — design decision 2026-08-30 §8: on `BLOCKED` that one refuses by itself without checking the actor's bypass); `--expect-head`/`--expect-base` are the caller's pins, without `--expect-base` the base is NOT checked and this is said out loud; the strategies are a closed allowlist `--squash\|--merge\|--rebase` (+`--delete-branch`), there is no free passthrough. The forms of approval branches are read from `contracts/approval-branches/v1/patterns.env` — the same file from which `governance/approval_branches.py` builds them |
@@ -80,27 +78,24 @@ To accept = create an item in `TODO.md` with the given `slug:`; if you accepted 
 name — fix the `slug:` in the issue body.
 To decline = `gh issue close --reason "not planned"`.
 If work is needed in a neighbouring repo — do not edit it: open an issue there
-(`slug:` + `from:` + prose). The rule: ADR-ECO-006 — the canon is in `ecosystem-kb`
-(the directory `prograph-vault/` in the workspace root),
-`authored/decisions/2026-07-28-adr-eco-006-cross-repo-issue-inbox.md`.
+(`slug:` + `from:` + prose). The rule: DF-006 in `darkfactory-vault`
+(`decisions/DF-006-cross-repo-issue-inbox.md`).
 
 An outgoing wait is the second half of the same ritual: "waiting for a neighbour" exists
 **only** as a `TODO.md` checkbox with `@blocked_by:todo://<repo>/<id>` (transitionally —
 `<repo>#<number>`); session memory, notes and handoff docs are merely a mirror. A
 PF-BLOCKER-STALE finding for this repo = "the wait has been delivered — act or re-point the tag".
-The rule (SSOT): `../prograph-vault/authored/rules/cross-repo-waits.md`.
 
 ## Repo scope & boundaries
 
-- **This repo:** `devtools` — the git root `all_ai_orchestrators/devtools/`, remote `git@github.com:andrei-shtanakov/devtools.git`.
-- **Neighbours (READ-ONLY reference):** all other subprojects of the workspace — do not edit
-  their code. The fleet membership is `ai-orchestrators-workspace/workspace-manifest.toml`
-  (SSOT); we do not keep handwritten lists of neighbours in CLAUDE.md — they drift.
-- **The canonical repo name = the directory name after a plain `git clone`** (`maestro`, `libretto`).
-- An edit is needed in a neighbour → **stop**: write a handoff into `../prograph-vault/authored/notes/`
-  (cross-project) or `../_cowork_output/` (a draft), do not touch its files.
+- **This repo:** `devtools`, remote `git@github.com:DarkFactory-polygon/dev-tools.git`.
+- **Neighbours (READ-ONLY reference):** the other repositories of the project — do not edit
+  their code. The repository set is owned here (DF-002 D1 in `darkfactory-vault`:
+  `release-manifest.toml`); we do not keep handwritten lists of neighbours in CLAUDE.md — they drift.
+- **The canonical repo name = the directory name after a plain `git clone`** (`spec-runner`, `steward`).
+- An edit is needed in a neighbour → **stop**: open an issue there (see "Incoming requests"
+  above), do not touch its files.
 - Cross-repo contracts — **vendor them as a pinned copy inside**, do not reference outwards.
-- The full rule (SSOT): `../prograph-vault/authored/rules/repo-boundaries.md`.
 
 ## Git workflow (the repo has a remote)
 
@@ -118,7 +113,7 @@ The rule (SSOT): `../prograph-vault/authored/rules/cross-repo-waits.md`.
   codex-review is REMOVED across the fleet (owner decision 2026-08-31: a paid API
   on top of the Actions limit); do not attach the `codex-review` label any more — review is
   only by a terminal run. **Do not request Copilot by default** —
-  only on the owner's explicit request. SSOT: `../prograph-vault/authored/rules/git-workflow.md`.
+  only on the owner's explicit request.
   **What the terminal review checks** (owner decision 2026-09-15, devtools#223,
   spec `docs/superpowers/specs/2026-09-15-merge-base-live-tip-design.md` §2):
   the patch from the merge-base — the diff `merge-base(base, head)..head` and the context from the merge-base;
@@ -170,8 +165,7 @@ The rule (SSOT): `../prograph-vault/authored/rules/cross-repo-waits.md`.
   in front of them would break the standard two-phase flow — the verdict is paid for, but the publication
   runs into code 6. For an ordinary run the place is the former one, after the fp block: the prose
   branch fires there only when the whole PR is prose.
-  The canon of the rule (SSOT): `../prograph-vault/authored/rules/git-workflow.md`,
-  the section "Stop rule"; the enforcement is here (devtools#256). "A verdict clean of any
+  The enforcement is here (devtools#256). "A verdict clean of any
   remarks" is not a condition of the merge — the acceptance condition is green
   required gates and the absence of blocking findings. Budget exhausted →
   `review-pr.sh` refuses (fail-closed) **with code 6** — separate from 2
@@ -255,13 +249,9 @@ The rule (SSOT): `../prograph-vault/authored/rules/cross-repo-waits.md`.
   `git branch -D <branch>`) and on origin
   `git push origin --delete <branch>`, if GitHub did not delete it itself; then `git fetch --prune`.
 - Never force-push to shared branches; do not touch other repos (see the scope above).
-- The full rule (SSOT): `../prograph-vault/authored/rules/git-workflow.md`.
 
-## `../_cowork_output/` — dev-only
+## Paths outside this repository
 
-The coordination dev scratch of the workspace; users and clones of the project do NOT have it.
-Shipped/runtime code never reads or resolves paths under it; cross-repo
-contracts are vendored as a pinned copy inside, not by an outward reference. Only the dev tooling
-of the workspace itself and documentation may refer to it. Canonical facts live
-in the owning repo (example: the SSOT of agents-catalog — `atp-platform/method/agents-catalog.toml`,
-ADR-ECO-003). The full rule (SSOT): `../prograph-vault/authored/rules/cowork-output.md`.
+Code in this repository never reads or resolves a path outside it (DF-021 D1 in
+`darkfactory-vault`). Cross-repo contracts are vendored as a pinned copy inside, not
+referenced outwards; the pin names the producing repository of the project.

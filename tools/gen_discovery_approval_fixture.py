@@ -24,9 +24,8 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from discovery.forge import PullRequest
-
 from discovery import approval, cli, policy
+from discovery.forge import PullRequest
 
 TARGET_REPO = "owner/alpha"
 BRIEF_PATH = "workstreams/WS-1/spec/00-discovery/brief.md"

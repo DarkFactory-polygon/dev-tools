@@ -17,7 +17,7 @@ WORKSPACE ?= ..
 MANIFEST ?= $(WORKSPACE)/ai-orchestrators-workspace/workspace-manifest.toml
 
 .DEFAULT_GOAL := help
-.PHONY: help status fetch pull dirty branches bootstrap drift conformance catalog-fixtures graph-drift plan-check plan-check-selftest todo-context todo-work plan-check-fixture inbox issues morning evening snapshot fleet-report today salvage config-policy install arch-freshness arch-freshness-read behaviour-run spec-loop behaviour-console behaviour-tasks brief-propose brief-approve accept-pr preflight edge-check selfcheck selfcheck-dogfood criteria-close conductor sandbox-admit act-barrier
+.PHONY: help status fetch pull dirty branches bootstrap drift graph-drift plan-check plan-check-selftest todo-context todo-work plan-check-fixture inbox issues morning evening snapshot fleet-report today salvage config-policy install arch-freshness arch-freshness-read behaviour-run spec-loop behaviour-console behaviour-tasks brief-propose brief-approve accept-pr preflight edge-check selfcheck selfcheck-dogfood criteria-close conductor sandbox-admit act-barrier
 
 help:
 	@echo "Targets:"
@@ -28,8 +28,6 @@ help:
 	@echo "  make branches    — summary of branches"
 	@echo "  make bootstrap   — uv sync (python) + cargo build (arbiter)"
 	@echo "  make drift       — diff of the vendored obs.py and the report_benchmark schema"
-	@echo "  make conformance — agent-id catalog ↔ ATP/arbiter/Maestro (ADR-ECO-003)"
-	@echo "  make catalog-fixtures — the SSOT conformance fixtures of the catalog: expectations + manifest (devtools#43)"
 	@echo "  make graph-drift — the prograph graph ↔ the integration map of the registry"
 	@echo "  make plan-check  — the cross-repo TODO/@blocked_by graph (uv + Python 3.12; WORKSPACE=/path for another workspace)"
 	@echo "  make plan-check-selftest — self-test of the checker policy, without a workspace"
@@ -75,8 +73,6 @@ dirty:       ; @./repos.sh dirty
 branches:    ; @./repos.sh branches
 bootstrap:   ; @./repos.sh bootstrap
 drift:       ; @./check-contract-drift.sh
-conformance: ; @python3 ./check-agent-id-conformance.py
-catalog-fixtures: ; @python3 ./check-catalog-fixtures.py --check
 graph-drift: ; @python3 ./check-graph-registry-drift.py
 plan-check:  ; @uv run --frozen python ./check-plan-fields.py --root $(WORKSPACE) --manifest $(MANIFEST)
 plan-check-selftest: ; @uv run --frozen python ./check-plan-fields.py --selftest
