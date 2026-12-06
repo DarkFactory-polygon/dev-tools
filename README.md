@@ -120,8 +120,12 @@ Without a terminal (CI, scripts, the Claude Code / Desktop skill) the run
 parks on the pending question: `dfl pending` shows it, `dfl reply --id …
 --text …` answers it, `dfl run` continues. When something breaks, `dfl log`
 shows the last call's full output and `dfl report` files a redacted issue in
-`devtools` (only after you confirm `y`). `dfl abandon` moves a run aside,
-reversibly.
+`devtools` (only after you confirm `y`). `dfl report --kind problem|opportunity
+--message "…" [--evidence <path|sha|URL>]…` sends a finding from any repo,
+including your own products outside DarkFactory; issues are labelled
+`finding`, `kind:*` and `scope:darkfactory` or `scope:product` +
+`product:<repo name>` (DF-024 in `darkfactory-vault`). `dfl abandon` moves a
+run aside, reversibly.
 
 ## Installation
 

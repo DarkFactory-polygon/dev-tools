@@ -80,7 +80,7 @@ from lite.pipeline import (
     code_merged,
     merged_unreviewed,
 )
-from lite.report import run_report
+from lite.report import KINDS, Finding, run_report
 from lite.tee import tee_output
 
 ENGINEER_SUFFIX = bt.ENGINEER_SUFFIX
@@ -364,7 +364,7 @@ def _main(
     _LOG_PATH = ""
     cwd = Path(args.cwd)
     if args.command == "report":  # до режима test: сломанный конфиг — тоже сбой
-        return run_report(cwd, print_only=args.print_only, with_log=args.with_log)
+        return _cmd_report(args, cwd)
     if args.command == "log":  # как report: без режима test, лога и регистрации
         return run_log(cwd, list_only=args.list_only, nth=args.nth)
     before = fl.snapshot_runs()
@@ -558,6 +558,34 @@ def _public_argv(raw: list[str]) -> list[str]:
             arg = HIDDEN_TEXT  # noqa: PLW2901
         out.append(arg)
     return out
+
+
+def _cmd_report(args: argparse.Namespace, cwd: Path) -> int:
+    """`dfl report`: the last failure, or a manual finding with `--kind`."""
+    if args.kind is None:
+        if args.message or args.evidence:
+            print(
+                refusal("dfl report", t("--message и --evidence — только с --kind")),
+                file=sys.stderr,
+            )
+            return 2
+        return run_report(cwd, print_only=args.print_only, with_log=args.with_log)
+    if not (args.message or "").strip() or args.with_log:
+        print(
+            refusal(
+                "dfl report",
+                t("с --kind нужен --message; --with-log — только для сбоя"),
+            ),
+            file=sys.stderr,
+        )
+        return 2
+    finding = Finding(
+        kind=args.kind,
+        message=args.message,
+        evidence=list(args.evidence or []),
+        cwd_repo=_origin_slug(cwd),
+    )
+    return run_report(cwd, print_only=args.print_only, finding=finding)
 
 
 def _origin_slug(cwd: Path) -> str:
@@ -887,6 +915,17 @@ def _parser() -> argparse.ArgumentParser:
         "--with-log",
         action="store_true",
         help=t("хвост из лога вызова — с выводом git, gh и ревью"),
+    )
+    p_rep.add_argument(
+        "--kind",
+        choices=KINDS,
+        help=t("ручная находка вместо сбоя: problem или opportunity"),
+    )
+    p_rep.add_argument("--message", help=t("что замечено (для --kind)"))
+    p_rep.add_argument(
+        "--evidence",
+        action="append",
+        help=t("ссылка: путь, sha или URL, не содержимое (можно повторять)"),
     )
     p_log = add("log", help=t("лог последнего вызова dfl"))
     p_log.add_argument("--list", dest="list_only", action="store_true")

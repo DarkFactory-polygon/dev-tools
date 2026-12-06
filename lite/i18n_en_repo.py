@@ -343,6 +343,43 @@ EN_REPO: dict[str, str] = {
     ),
     "не отправлено": "not sent",
     "отправлено: {url}": "sent: {url}",
+    # --- report: findings (DF-024, devtools#20) ---
+    (
+        "--evidence не ссылка: {ref!r} — дайте путь, sha или URL "
+        "в одну строку до {n} знаков, не содержимое файла"
+    ): (
+        "--evidence is not a reference: {ref!r} — give a path, sha or URL "
+        "on one line of at most {n} characters, not file contents"
+    ),
+    "**Вид:** `{kind}`, репо `{repo}`": "**Kind:** `{kind}`, repo `{repo}`",
+    "## Что замечено": "## What was observed",
+    "## Ссылки": "## References",
+    (
+        "находка уйдёт ПУБЛИЧНО; скрыты только известные формы секретов и "
+        "домашний каталог — перечитайте её выше; из закрытого продукта давайте "
+        "ссылки, не содержимое"
+    ): (
+        "the finding will be sent PUBLICLY; only known forms of secrets and the "
+        "home directory are hidden — reread it above; from a private product "
+        "give references, not contents"
+    ),
+    "метки не поставлены ({reason}); поставьте вручную: {labels}": (
+        "labels not set ({reason}); set them by hand: {labels}"
+    ),
+    "номер issue не найден": "issue number not found",
+    "--message и --evidence — только с --kind": (
+        "--message and --evidence — only with --kind"
+    ),
+    "с --kind нужен --message; --with-log — только для сбоя": (
+        "--kind needs --message; --with-log — only for a failure"
+    ),
+    "ручная находка вместо сбоя: problem или opportunity": (
+        "a manual finding instead of the failure: problem or opportunity"
+    ),
+    "что замечено (для --kind)": "what was observed (with --kind)",
+    "ссылка: путь, sha или URL, не содержимое (можно повторять)": (
+        "a reference: path, sha or URL, not contents (repeatable)"
+    ),
     "ответ gh issue list не разобран: {error} — {hint}": (
         "the response of gh issue list was not parsed: {error} — {hint}"
     ),
