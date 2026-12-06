@@ -107,20 +107,41 @@ def cmd_run(
     except (review.SuiteError, edge_triage.CaseError) as exc:
         print(f"df-eval: {exc}", file=sys.stderr)
         return 2
+    call = {
+        "started": started,
+        "finished": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
+        "cases_run": cases_run,
+        "exit_code": code,
+        **budget.record(),
+    }
+    calls = [*_previous_calls(args.out), call]
+    done = sorted({c for k in calls for c in k["cases_run"]})
+    asked = sorted({*_previous_cases(args.out), *(cases or all_cases)})
+    if args.suite == "review":
+        complete = extra.get("review_finished") is not None
+    else:
+        complete = set(asked) <= set(done)
     manifest = {
         "schema": SCHEMA,
         "suite": args.suite,
-        "started": started,
-        "finished": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
+        "started": calls[0]["started"],
+        "finished": call["finished"],
         **fingerprint(args.variant, ROOT, SKILLS),
         "steward_rev": steward_rev(),
         **extra,
         "corpus_cases": all_cases,
-        "cases": cases or all_cases,
-        "cases_run": cases_run,
+        "cases": asked,
+        "cases_run": done,
+        "complete": complete,
         "repeat": args.repeat,
         "exit_code": code,
-        **budget.record(),
+        # the whole run directory: every call that topped it up
+        "budget_usd": budget.limit_usd,
+        "spent_usd": round(sum(k["spent_usd"] for k in calls), 6),
+        "unpriced_calls": sum(k["unpriced_calls"] for k in calls),
+        "overrun": any(k["overrun"] for k in calls),
+        "stopped_by": call["stopped_by"],
+        "calls": calls,
     }
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / MANIFEST).write_text(
@@ -154,7 +175,10 @@ def _run_review(args, cases, budget, execute, spawn):
         all_cases,
         result.cases_run,
         result.exit_code,
-        {"kit_under_test": kit_under_test(args.out)},
+        {
+            "kit_under_test": kit_under_test(args.out),
+            "review_finished": _review_finished(args.out),
+        },
     )
 
 
@@ -220,6 +244,43 @@ def steward_rev(root: Path = ROOT) -> str | None:
     return rev if isinstance(rev, str) else None
 
 
+def _review_finished(out: Path) -> object:
+    """review-eval's own verdict on completeness: `finished` of its run.json."""
+    try:
+        return json.loads((out / "run.json").read_text(encoding="utf-8")).get(
+            "finished"
+        )
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _previous(out: Path) -> dict:
+    """The manifest of earlier calls into this run directory (same variant)."""
+    try:
+        data = json.loads((out / MANIFEST).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _previous_calls(out: Path) -> list[dict]:
+    prev = _previous(out)
+    if not prev:
+        return []
+    calls = prev.get("calls")
+    if isinstance(calls, list):
+        return [c for c in calls if isinstance(c, dict)]
+    # a manifest written before `calls` existed describes exactly one call
+    keys = ("started", "finished", "cases_run", "exit_code", "budget_usd")
+    keys += ("spent_usd", "unpriced_calls", "overrun", "stopped_by")
+    return [{k: prev.get(k) for k in keys}]
+
+
+def _previous_cases(out: Path) -> list[str]:
+    cases = _previous(out).get("cases")
+    return [c for c in cases if isinstance(c, str)] if isinstance(cases, list) else []
+
+
 def kit_under_test(out: Path) -> object:
     """The kit (and its prompt) review-eval measured: `kit` of its run.json.
 
@@ -258,7 +319,10 @@ def cmd_compare(args: argparse.Namespace, execute=None) -> int:
         )
         return 2
     for side, m in (("A", a), ("B", b)):
-        if m.get("stopped_by") or m.get("cases_run") != m.get("cases"):
+        partial = m.get("complete") is False
+        if "complete" not in m:  # a manifest from before `complete`
+            partial = bool(m.get("stopped_by")) or m.get("cases_run") != m.get("cases")
+        if partial:
             print(
                 f"df-eval: run {side} is partial: missing cases are missing, not failures"
             )

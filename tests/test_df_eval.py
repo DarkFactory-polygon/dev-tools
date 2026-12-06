@@ -78,6 +78,10 @@ class FakeReviewEval:
         if self.code is None and not self.interrupted:
             if not self.pending:
                 self.code = 0
+                run = json.loads((self.out / "run.json").read_text())
+                (self.out / "run.json").write_text(
+                    json.dumps({**run, "finished": "2026-12-06T00:00:00Z"})
+                )
             else:
                 case = self.pending.pop(0)
                 if self.codes.get(case, 0) >= 2:
@@ -252,7 +256,37 @@ def test_top_up_does_not_recount_earlier_results(corpus: Path, tmp_path: Path) -
     cli.cmd_run(_args(corpus, out, "--cases", "o.r-1"), execute=fake, spawn=fake.spawn)
     cli.cmd_run(_args(corpus, out, "--cases", "o.r-2"), execute=fake, spawn=fake.spawn)
     m = json.loads((out / cli.MANIFEST).read_text())
-    assert m["spent_usd"] == 0.25 and m["cases_run"] == ["o.r-2"]
+    # this call paid 0.25; the directory as a whole holds both calls
+    assert m["calls"][-1]["spent_usd"] == 0.25
+    assert m["calls"][-1]["cases_run"] == ["o.r-2"]
+    assert m["spent_usd"] == 0.75 and m["cases_run"] == ["o.r-1", "o.r-2"]
+    assert len(m["calls"]) == 2
+
+
+def test_resume_keeps_the_stop_and_completes_the_run(
+    corpus: Path, tmp_path: Path, capsys
+) -> None:
+    out = tmp_path / "run"
+    fake = FakeReviewEval(out, {"o.r-1": 3.0, "o.r-2": 1.0, "o.r-3": 1.0})
+    stop = SoftBudget(1.0, ask=lambda p: "y")
+    cli.cmd_run(_args(corpus, out), budget=stop, execute=fake, spawn=fake.spawn)
+    m = json.loads((out / cli.MANIFEST).read_text())
+    assert m["complete"] is False and m["stopped_by"] == "human"
+    fake.interrupted = False
+    fake.out = out
+    cli.cmd_run(
+        _args(corpus, out, "--cases", "o.r-2,o.r-3"), execute=fake, spawn=fake.spawn
+    )
+    m = json.loads((out / cli.MANIFEST).read_text())
+    assert m["complete"] is True and m["stopped_by"] is None
+    assert m["calls"][0]["stopped_by"] == "human"  # the stop is not lost
+    assert m["cases_run"] == ["o.r-1", "o.r-2", "o.r-3"] and m["spent_usd"] == 5.0
+    capsys.readouterr()
+    args = cli.parser().parse_args(
+        ["compare", str(out), str(out), "--corpus", str(corpus)]
+    )
+    cli.cmd_compare(args, execute=lambda argv: 0)
+    assert "partial" not in capsys.readouterr().out
 
 
 def test_cli_rejects_bad_arguments(corpus: Path, tmp_path: Path) -> None:
