@@ -4,6 +4,10 @@
 последний сбой репо; успешный вызов её не трогает. Ключ репо — хэш realpath
 корня git-репо (`--cwd` не git — самого `--cwd`): он есть и у сбоя до
 регистрации цели (спека `2026-11-12-dfl-report-design.md` §5).
+
+Every failure is also appended to `history.jsonl` next to `last.json`, one
+record per line, capped at `HISTORY_CAP` records (oldest dropped). The
+findings collector reads it (DF-024 in `darkfactory-vault`, devtools#19).
 """
 
 from __future__ import annotations
@@ -24,6 +28,8 @@ from lite.i18n import t
 from lite.output import split_refusal
 
 RunsSnapshot = dict[str, float]
+HISTORY_NAME = "history.jsonl"
+HISTORY_CAP = 200
 UNCHANGED_NOTE = "вызов его не менял"
 NO_CAUSE = "причина не записана"
 CAUSE_PREFIX = "  причина:"  # строка блока `lite.output.refusal`
@@ -81,6 +87,52 @@ def write(cwd: Path, rec: FailureRecord) -> None:
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+    _append_history(path.parent / HISTORY_NAME, dataclasses.asdict(rec))
+
+
+def history_path(cwd: Path, env: Mapping[str, str] = os.environ) -> Path:
+    """Path of the failure history of repo `cwd`."""
+    return record_path(cwd, env).parent / HISTORY_NAME
+
+
+def load_history(cwd: Path) -> list[FailureRecord]:
+    """All recorded failures of repo `cwd`, oldest first; unreadable lines skipped."""
+    try:
+        lines = history_path(cwd).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    out: list[FailureRecord] = []
+    for line in lines:
+        try:
+            out.append(FailureRecord(**json.loads(line)))
+        except (ValueError, TypeError):
+            continue
+    return out
+
+
+def _append_history(path: Path, record: dict[str, object]) -> None:
+    """Append one record and keep the last `HISTORY_CAP`, atomically.
+
+    The history is a side record: a failure to write it never hides the
+    failure that is being recorded, so `OSError` is swallowed.
+    """
+    try:
+        try:
+            kept = path.read_text(encoding="utf-8").splitlines()
+        except FileNotFoundError:
+            kept = []
+        kept.append(json.dumps(record, ensure_ascii=False))
+        kept = kept[-HISTORY_CAP:]
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".history.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(kept) + "\n")
+            os.replace(tmp, path)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+    except OSError:
+        return
 
 
 def load(cwd: Path) -> FailureRecord | None:
