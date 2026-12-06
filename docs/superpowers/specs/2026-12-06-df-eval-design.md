@@ -34,7 +34,7 @@ caused by steward changes within one quarter.
 ## 3. Interface
 
 ```
-df-eval run --suite review|edge-triage --variant H:M[:E] [--variant …]
+df-eval run --suite review|edge-triage --variant H:M[:E]
             --repeat N --out DIR [--cases id,…] [--budget-usd X]
             [--corpus DIR]            # review: steward's eval/corpus (operator path)
 df-eval compare DIR_A DIR_B           # per-case regressions, exit 1 if any
@@ -44,7 +44,10 @@ Exit codes follow `review-eval`: 0 success; 1 a run happened but there are
 regressions, unexpected outcomes or an open adjudication queue; 2
 configuration; 3 mechanical failure.
 
-`make df-eval ARGS='…'` is the Make alias. The code lives in `evals/`.
+One run directory holds exactly one variant, so `compare DIR_A DIR_B`
+always compares two variants and each manifest names one (PR #32 review).
+
+`make df-eval ARGS='…'` is the Make alias. The code lives in `evals/`. Entry point: `python -m evals`.
 
 ## 4. Suites
 
