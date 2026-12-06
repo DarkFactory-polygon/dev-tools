@@ -117,7 +117,13 @@ Every run writes `manifest.json`:
   (`lite/` prompt templates for edge-triage; the steward kit prompt blob for
   review, taken from `review-eval`'s own run manifest);
 - `repos`: devtools `HEAD`, steward version from `uv.lock`;
-- `corpus_digest`, `cases`, `repeat`, `budget_usd`, `spent_usd`, `overrun`.
+- `corpus_digest`, `cases`, `repeat`, `budget_usd`, `spent_usd`, `overrun`;
+- `calls`: one record per call into the run directory (a stop and its
+  resume are two calls); `cases_run`, `spent_usd`, `unpriced_calls` and
+  `overrun` at the top sum over all calls, `stopped_by` is the last call's;
+- `complete`: for review, review-eval's `run.json` has `finished`; for
+  edge-triage, every asked case has run. `compare` calls a run partial only
+  when `complete` is false.
 
 `compare` refuses (code 2) when the two runs differ in anything but the
 variant and the trees: comparing two corpora is not a regression check.
