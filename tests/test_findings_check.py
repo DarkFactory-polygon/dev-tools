@@ -221,3 +221,8 @@ def test_violations_exit_1(vault: Path, capsys) -> None:
     (vault / "findings" / "F-2026-0001.md").write_text("broken", encoding="utf-8")
     assert fc.main(["--vault", str(vault)]) == 1
     assert "F-2026-0001.md: no frontmatter" in capsys.readouterr().out
+
+
+def test_unreadable_finding_exits_2(vault: Path) -> None:
+    (vault / "findings" / "F-2026-0001.md").write_bytes(b"\xff\xfe---")
+    assert fc.main(["--vault", str(vault)]) == 2

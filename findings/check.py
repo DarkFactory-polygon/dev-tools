@@ -44,7 +44,7 @@ def check(vault: Path, base: str | None = None) -> list[str]:
             continue
         rel = f"{FINDINGS_DIR}/{path.name}"
         try:
-            meta = dict(schema.parse(path.read_text(encoding="utf-8")).meta)
+            meta = dict(schema.parse(_read(path)).meta)
         except schema.FindingError as exc:
             out.append(f"{rel}: {exc}")
             continue
@@ -61,11 +61,19 @@ def check(vault: Path, base: str | None = None) -> list[str]:
         if isinstance(target, str) and target not in metas:
             out.append(f"{FINDINGS_DIR}/{fid}.md: duplicate_of {target} does not exist")
     occ = root / OCCURRENCES
-    head_occ = occ.read_text(encoding="utf-8") if occ.is_file() else ""
+    head_occ = _read(occ) if occ.is_file() else ""
     out += _occurrence_lines(head_occ)
     if base is not None:
         out += _against_base(vault, base, root, head_occ)
     return out
+
+
+def _read(path: Path) -> str:
+    """File text; unreadable or not UTF-8 is a `CheckError` (exit 2)."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise CheckError(f"{path}: cannot be read: {exc}") from exc
 
 
 def _occurrence_lines(text: str) -> list[str]:
@@ -119,7 +127,7 @@ def _against_base(vault: Path, base: str, root: Path, head_occ: str) -> list[str
         old_text = _git(vault, "show", f"{base}:{rel}")
         try:
             old = schema.parse(old_text or "").meta
-            new = schema.parse((root / name).read_text(encoding="utf-8")).meta
+            new = schema.parse(_read(root / name)).meta
         except schema.FindingError:
             continue  # reported by the head check, or the base was already broken
         out += [
