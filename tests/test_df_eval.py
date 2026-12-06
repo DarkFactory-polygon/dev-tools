@@ -333,7 +333,9 @@ def test_edge_triage_run_and_compare(tmp_path: Path, capsys) -> None:
     m = json.loads((tmp_path / "a" / cli.MANIFEST).read_text())
     assert m["spent_usd"] == 0.2 and m["cases_run"] == ["ET-0001", "ET-0002"]
     assert "pass 2/2 adjudicated" in capsys.readouterr().out
-    assert run(tmp_path / "b", _answer("fix")) == 0
+    assert (
+        run(tmp_path / "b", _answer("fix")) == 1
+    )  # an adjudicated miss is an unexpected outcome
     args = cli.parser().parse_args(
         ["compare", str(tmp_path / "a"), str(tmp_path / "b")]
     )
@@ -411,3 +413,39 @@ def test_steward_rev_reads_the_uv_source(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text("[project]\nname = 'x'\n")
     assert cli.steward_rev(tmp_path) is None
     assert cli.steward_rev(tmp_path / "missing") is None
+
+
+def test_edge_triage_expected_covers_each_finding_once(tmp_path: Path) -> None:
+    import yaml
+
+    corpus = tmp_path / "cases"
+    _case(corpus, "ET-0001")
+    path = corpus / "ET-0001.yaml"
+    raw = yaml.safe_load(path.read_text())
+    for bad in (
+        raw["expected"][:1],  # finding 2 has no oracle
+        [raw["expected"][0], raw["expected"][0]],  # finding 1 twice
+        ["decision", "fix"],  # not mappings
+    ):
+        path.write_text(yaml.safe_dump({**raw, "expected": bad}))
+        with pytest.raises(et.CaseError, match="expected"):
+            et.parse_case(path)
+
+
+def test_edge_triage_registry_rejects_bad_lines(tmp_path: Path) -> None:
+    corpus = tmp_path / "et" / "cases"
+    _case(corpus, "ET-0001")
+    et.load(corpus, register=True)
+    registry = corpus.parent / et.REGISTRY
+    line = registry.read_text().splitlines()[0]
+    for text in (f"{line}\n{line}\n", f"{line}\nET-0002\n", "ET-0001 nothex\n"):
+        registry.write_text(text)
+        with pytest.raises(et.CaseError, match=r"_ids\.txt:\d"):
+            et.load(corpus)
+
+
+def test_edge_triage_run_defaults_to_the_repo_corpus() -> None:
+    args = cli.parser().parse_args(
+        ["run", "--suite", "edge-triage", "--variant", "claude:x", "--out", "o"]
+    )
+    assert args.corpus is None

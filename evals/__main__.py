@@ -61,7 +61,10 @@ def parser() -> argparse.ArgumentParser:
     r.add_argument("--cases", help="comma-separated case ids")
     r.add_argument("--budget-usd", type=_budget)
     r.add_argument(
-        "--corpus", type=Path, required=True, help="review: steward's eval/corpus"
+        "--corpus",
+        type=Path,
+        help="review: steward's eval/corpus (required); edge-triage: default"
+        " evals/edge-triage/cases",
     )
     r.add_argument("--cache", type=Path, help="review: review-eval bare cache")
     r.add_argument(
@@ -174,7 +177,11 @@ def _run_edge_triage(args, cases, budget, agent):
     print(
         f"df-eval: edge-triage pass {passed}/{len(scored)} adjudicated, errors {errors}"
     )
-    code = 3 if errors and errors == len(verdicts) else (1 if errors else 0)
+    failed = sum(v.outcome == "fail" for v in scored)
+    if errors and errors == len(verdicts):
+        code = 3
+    else:
+        code = 1 if errors or failed else 0
     digest = edge_triage.corpus_digest(loaded)
     return all_cases, done, code, {"corpus_digest": digest}
 

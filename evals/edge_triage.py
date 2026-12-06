@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -77,8 +78,11 @@ def parse_case(path: Path) -> Case:
     findings = inp.get("findings")
     if not isinstance(findings, list) or not findings:
         raise CaseError(f"{cid}: input.findings: a non-empty list")
+    entries = raw.get("expected") or []
+    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+        raise CaseError(f"{cid}: expected: a list of mappings")
     expected = []
-    for e in raw.get("expected") or []:
+    for e in entries:
         no, kind = e.get("finding"), e.get("kind")
         if not isinstance(no, int) or not 1 <= no <= len(findings):
             raise CaseError(f"{cid}: expected finding {no!r} out of 1..{len(findings)}")
@@ -86,8 +90,12 @@ def parse_case(path: Path) -> Case:
             raise CaseError(f"{cid}: expected kind {kind!r} not in {KINDS}")
         keep = e.get("must_not_remove") or []
         expected.append(Expect(no, kind, tuple(str(k) for k in keep)))
-    if not expected:
-        raise CaseError(f"{cid}: expected: at least one finding")
+    numbers = [e.finding for e in expected]
+    if sorted(numbers) != list(range(1, len(findings) + 1)):
+        raise CaseError(
+            f"{cid}: expected: exactly one entry per finding 1..{len(findings)},"
+            f" got {sorted(numbers)}"
+        )
     status = (raw.get("annotation") or {}).get("status")
     if status not in ("draft", "adjudicated"):
         raise CaseError(f"{cid}: annotation.status: draft | adjudicated")
@@ -108,10 +116,15 @@ def _registry(corpus: Path) -> dict[str, str]:
     path = corpus.parent / REGISTRY
     out: dict[str, str] = {}
     if path.is_file():
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                cid, _, digest = line.partition(" ")
-                out[cid] = digest.strip()
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if not line.strip():
+                continue
+            parts = line.split()
+            if len(parts) != 2 or not re.fullmatch(r"[0-9a-f]{64}", parts[1]):
+                raise CaseError(f"{REGISTRY}:{n}: not '<case_id> <sha256>'")
+            if parts[0] in out:
+                raise CaseError(f"{REGISTRY}:{n}: {parts[0]} registered twice")
+            out[parts[0]] = parts[1]
     return out
 
 
