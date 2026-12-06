@@ -55,27 +55,63 @@ def corpus(tmp_path: Path) -> Path:
 
 
 class FakeReviewEval:
-    """Writes result.json + usage like review-eval; costs per case."""
+    """review-eval as df-eval sees it: one `run` process that writes one
+    result per poll (usage_path relative to the run dir, as steward writes it)
+    and exits with the code of the first failing case; `metrics` exits 0."""
 
     def __init__(self, out: Path, costs: dict[str, float | None], codes=None):
         self.out, self.costs, self.codes = out, costs, codes or {}
         self.calls: list[list[str]] = []
+        self.interrupted = False
 
-    def __call__(self, argv: list[str]) -> int:
+    def __call__(self, argv: list[str]) -> int:  # execute: metrics/compare
         self.calls.append(argv)
-        if argv[1] != "run":
-            return 0
-        case = argv[argv.index("--cases") + 1]
-        rep = self.out / "cases" / case / "claude-x" / "1"
-        rep.mkdir(parents=True)
+        return 0
+
+    def spawn(self, argv: list[str]) -> FakeReviewEval:
+        self.calls.append(argv)
+        self.pending = argv[argv.index("--cases") + 1].split(",")
+        self.code: int | None = None
+        return self
+
+    def poll(self) -> int | None:
+        if self.code is None and not self.interrupted:
+            if not self.pending:
+                self.code = 0
+            else:
+                case = self.pending.pop(0)
+                if self.codes.get(case, 0) >= 2:
+                    self.code = self.codes[case]
+                else:
+                    self._write(case)
+        return self.code
+
+    def _write(self, case: str) -> None:
+        rel = Path("cases") / case / "claude-x" / "1"
+        (self.out / rel).mkdir(parents=True)
         cost = self.costs.get(case)
         usage = {} if cost is None else {"total_cost_usd": cost}
-        (rep / "usage.json").write_text(json.dumps(usage))
-        (rep / "result.json").write_text(json.dumps({"usage_path": "usage.json"}))
+        (self.out / rel / "usage.json").write_text(json.dumps(usage))
+        (self.out / rel / "result.json").write_text(
+            json.dumps({"usage_path": str(rel / "usage.json")})
+        )
         (self.out / "run.json").write_text(
             json.dumps({"kit_under_test": {"commit": "k1"}})
         )
-        return self.codes.get(case, 0)
+
+    def interrupt(self) -> None:
+        self.interrupted = True
+        self.code = -2
+
+    def wait(self) -> int:
+        while self.code is None:
+            self.poll()
+        return self.code
+
+
+@pytest.fixture(autouse=True)
+def _no_poll_sleep(monkeypatch) -> None:
+    monkeypatch.setattr(review, "POLL_S", 0.0)
 
 
 def _args(corpus: Path, out: Path, *extra: str):
@@ -95,16 +131,23 @@ def _args(corpus: Path, out: Path, *extra: str):
     )
 
 
-def test_run_calls_review_eval_per_case_and_writes_manifest(
+def test_run_calls_review_eval_once_and_writes_manifest(
     corpus: Path, tmp_path: Path
 ) -> None:
     out = tmp_path / "run-a"
     fake = FakeReviewEval(out, {"o.r-1": 0.5, "o.r-2": None, "o.r-3": 0.25})
-    rc = cli.cmd_run(_args(corpus, out, "--repeat", "2"), execute=fake)
+    rc = cli.cmd_run(
+        _args(corpus, out, "--repeat", "2"), execute=fake, spawn=fake.spawn
+    )
     assert rc == 0
     runs = [c for c in fake.calls if c[1] == "run"]
-    assert [c[c.index("--cases") + 1] for c in runs] == ["o.r-1", "o.r-2", "o.r-3"]
+    # one process declares the whole set: review-eval refuses a top-up with a
+    # case outside the run.json of its first call (live acceptance 2026-12-06)
+    assert len(runs) == 1 and runs[0][runs[0].index("--cases") + 1] == (
+        "o.r-1,o.r-2,o.r-3"
+    )
     assert runs[0][runs[0].index("--repetitions") + 1] == "2"
+    assert runs[0][runs[0].index("--jobs") + 1] == "1"
     assert fake.calls[-1][1] == "metrics"
     m = json.loads((out / cli.MANIFEST).read_text())
     assert m["spent_usd"] == 0.75 and m["unpriced_calls"] == 1
@@ -121,6 +164,7 @@ def test_human_stop_leaves_a_partial_run(corpus: Path, tmp_path: Path) -> None:
         _args(corpus, out, "--budget-usd", "1"),
         budget=SoftBudget(1.0, ask=lambda p: "y"),
         execute=fake,
+        spawn=fake.spawn,
     )
     m = json.loads((out / cli.MANIFEST).read_text())
     assert rc == 0 and m["stopped_by"] == "human" and m["cases_run"] == ["o.r-1"]
@@ -129,7 +173,7 @@ def test_human_stop_leaves_a_partial_run(corpus: Path, tmp_path: Path) -> None:
 def test_config_failure_stops_with_its_code(corpus: Path, tmp_path: Path) -> None:
     out = tmp_path / "run"
     fake = FakeReviewEval(out, {}, codes={"o.r-2": 2})
-    assert cli.cmd_run(_args(corpus, out), execute=fake) == 2
+    assert cli.cmd_run(_args(corpus, out), execute=fake, spawn=fake.spawn) == 2
     assert json.loads((out / cli.MANIFEST).read_text())["cases_run"] == ["o.r-1"]
 
 
@@ -179,10 +223,34 @@ def test_compare_delegates_or_refuses(tmp_path: Path, corpus: Path, capsys) -> N
 def test_missing_review_eval_is_a_configuration_error(
     corpus: Path, tmp_path: Path
 ) -> None:
-    def missing(argv: list[str]) -> int:
+    def missing(argv: list[str]):
         raise review.SuiteError("review-eval: not found")
 
-    assert cli.cmd_run(_args(corpus, tmp_path / "o"), execute=missing) == 2
+    assert cli.cmd_run(_args(corpus, tmp_path / "o"), spawn=missing) == 2
+    with pytest.raises(review.SuiteError, match="uv run --group governance"):
+        review._Popen(["/nonexistent/review-eval"])
+
+
+def test_human_stop_interrupts_review_eval(corpus: Path, tmp_path: Path) -> None:
+    out = tmp_path / "run"
+    fake = FakeReviewEval(out, {"o.r-1": 3.0, "o.r-2": 1.0, "o.r-3": 1.0})
+    cli.cmd_run(
+        _args(corpus, out, "--budget-usd", "1"),
+        budget=SoftBudget(1.0, ask=lambda p: "y"),
+        execute=fake,
+        spawn=fake.spawn,
+    )
+    assert fake.interrupted and fake.pending == ["o.r-2", "o.r-3"]
+    assert fake.calls[-1][1] == "metrics"  # a partial run still gets metrics
+
+
+def test_top_up_does_not_recount_earlier_results(corpus: Path, tmp_path: Path) -> None:
+    out = tmp_path / "run"
+    fake = FakeReviewEval(out, {"o.r-1": 0.5, "o.r-2": 0.25})
+    cli.cmd_run(_args(corpus, out, "--cases", "o.r-1"), execute=fake, spawn=fake.spawn)
+    cli.cmd_run(_args(corpus, out, "--cases", "o.r-2"), execute=fake, spawn=fake.spawn)
+    m = json.loads((out / cli.MANIFEST).read_text())
+    assert m["spent_usd"] == 0.25 and m["cases_run"] == ["o.r-2"]
 
 
 def test_cli_rejects_bad_arguments(corpus: Path, tmp_path: Path) -> None:
@@ -389,15 +457,25 @@ def test_cases_command(tmp_path: Path, capsys) -> None:
 def test_run_dir_holds_one_variant(corpus: Path, tmp_path: Path, capsys) -> None:
     out = tmp_path / "run"
     fake = FakeReviewEval(out, {"o.r-1": 0.1, "o.r-2": 0.1})
-    assert cli.cmd_run(_args(corpus, out, "--cases", "o.r-1"), execute=fake) == 0
+    assert (
+        cli.cmd_run(
+            _args(corpus, out, "--cases", "o.r-1"), execute=fake, spawn=fake.spawn
+        )
+        == 0
+    )
     # the same variant may extend its own run directory
-    assert cli.cmd_run(_args(corpus, out, "--cases", "o.r-2"), execute=fake) == 0
+    assert (
+        cli.cmd_run(
+            _args(corpus, out, "--cases", "o.r-2"), execute=fake, spawn=fake.spawn
+        )
+        == 0
+    )
     other = cli.parser().parse_args(
         ["run", "--suite", "review", "--variant", "codex:y", "--out", str(out)]
         + ["--corpus", str(corpus)]
     )
     calls = len(fake.calls)
-    assert cli.cmd_run(other, execute=fake) == 2
+    assert cli.cmd_run(other, execute=fake, spawn=fake.spawn) == 2
     assert len(fake.calls) == calls
     assert "one variant per run directory" in capsys.readouterr().err
     assert json.loads((out / cli.MANIFEST).read_text())["variant"]["label"] == (
@@ -472,3 +550,34 @@ def test_edge_triage_rejects_mistyped_fields(tmp_path: Path) -> None:
 
 def test_edge_triage_repo_corpus_is_an_empty_valid_corpus() -> None:
     et.load(et.CORPUS)  # the shipped corpus loads; empty until slice 3 seeds it
+
+
+def test_popen_interrupt_stops_the_process_group() -> None:
+    proc = review._Popen(["sh", "-c", "sleep 30; exit 0"])
+    assert proc.poll() is None
+    proc.interrupt()
+    assert proc.wait() != 0
+
+
+def test_popen_interrupt_escalates_to_sigkill(monkeypatch) -> None:
+    monkeypatch.setattr(review, "STOP_GRACE_S", 0.3)
+    monkeypatch.setattr(review, "KILL_GRACE_S", 0.3)
+    proc = review._Popen(["sh", "-c", "trap '' INT TERM; sleep 30"])
+    import time
+
+    time.sleep(0.2)  # let the trap install
+    proc.interrupt()
+    assert proc.poll() is not None
+
+
+def test_usage_path_outside_the_run_dir_is_unpriced(tmp_path: Path) -> None:
+    out = tmp_path / "run"
+    rep = out / "cases" / "c" / "v" / "1"
+    rep.mkdir(parents=True)
+    (tmp_path / "usage.json").write_text(json.dumps({"total_cost_usd": 9.0}))
+    for usage in ("../usage.json", str(tmp_path / "usage.json"), 7):
+        (rep / "result.json").write_text(json.dumps({"usage_path": usage}))
+        assert review._cost(rep / "result.json", out) is None
+    (out / "u.json").write_text(json.dumps({"total_cost_usd": 0.5}))
+    (rep / "result.json").write_text(json.dumps({"usage_path": "u.json"}))
+    assert review._cost(rep / "result.json", out) == 0.5
