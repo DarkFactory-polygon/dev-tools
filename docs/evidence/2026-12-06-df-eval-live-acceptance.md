@@ -208,3 +208,70 @@ cost about 0.30 USD.
 
 - Resuming the R2 partial run was not tried.
 - `compare` was still not run live.
+
+## Final checks after PR #38 (fixes for C, D and the nit)
+
+devtools master `07cad5c1` (PR #38 merged), same host, claude 2.1.337,
+`claude:sonnet`, same cache, `--steward-root ../steward`, pty as before.
+
+### F1. Resume the R2 partial run, budget 1
+
+The R2 command again, into `~/df-eval-runs/review-claude-sonnet-stop`,
+with `--budget-usd 1`. Exit 0, no prompt. Only steward-156 ran. review-eval
+metrics ran (the artifacts were rewritten), and `run.json` now has
+`finished: 2026-12-06T19:13:26Z`. `df-eval.json`: `cases_run`
+[steward-156], `spent_usd` 0.070945 (= steward-156 `usage.json`),
+`overrun` false, `stopped_by` null, `kit_under_test.commit` `33a301ff…`
+(**C fixed**). **Pass.**
+
+Observation: the resume overwrites `df-eval.json`, so the record of the R2
+stop (`stopped_by: human`, 0.0177 USD for steward-152) is gone from the run
+dir. The per-case `usage.json` files still have both costs.
+
+### F2. Stop path again, budget 0.001, answer `y`
+
+New `--out ~/df-eval-runs/review-claude-sonnet-stop2`, cases steward-152 and
+steward-156. Prompt: `Budget 0.001 USD exceeded (spent 0.0546). Stop now?
+[y/N]` (**nit fixed**). The answer was `y`, followed by
+`df-eval: stopped; resume with the same command and --out …/review-claude-sonnet-stop2`.
+**Exit 0** (**D fixed**). `cases_run` [steward-152], `spent_usd` 0.054609
+(= usage.json), `overrun` true, `stopped_by` "human", kit not null,
+`run.json` `finished: null`. No review-eval, local.sh or `claude -p`
+processes were left. **Pass.**
+
+### F3. Compare
+
+```bash
+make df-eval ARGS='compare ~/df-eval-runs/review-claude-sonnet-v2 \
+  ~/df-eval-runs/review-claude-sonnet-stop \
+  --corpus ../steward/eval/corpus --cache ~/.cache/df-eval/review-cache'
+```
+
+Exit 0. It accepted the different case sets (3 vs 2) and compared the
+common ones: `n_common_cases: 2, n_pairs: 2`, same kit `33a301ff` and corpus
+digest on both sides, both variants `ok`. `false_block_rate` 0/2 vs 0/2;
+`blocking_recall` and `precision_lower_bound` n/a (no gold defects in the
+common cases); `cost_usd_mean_per_case` 0.013 vs 0.044 (diff +0.031,
+CI [-0.000, 0.063]). It also printed
+`df-eval: run B is partial: missing cases are missing, not failures`,
+which is wrong (bug E).
+
+**E. `evals/__main__.py:261`: a resumed, complete run is reported as
+partial.** compare flags a run when `cases_run != cases`. After a resume,
+`cases_run` holds only that call's cases (`evals/review.py:177`, `done` is
+built from `seen - before`), so run B (`cases` [152, 156], `cases_run`
+[156], `finished` set, both results present) looks partial. Possible fixes:
+build `cases_run` from all results in the run dir, or check partiality via
+`run.json` `finished` and the result files.
+
+### Spend
+
+F1 0.0709 + F2 0.0546 = about 0.126 USD (compare makes no model calls).
+The whole acceptance (all sections) cost about 0.42 USD.
+
+### Remaining gaps
+
+- Bug E (above).
+- After a resume, `df-eval.json` no longer records the earlier stop or its
+  spend (observation under F1).
+- The edge-triage suite still has no cases (no edge-check journals on this host).
