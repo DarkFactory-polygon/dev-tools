@@ -1,0 +1,58 @@
+# A finding typed on the web (DF-024 in darkfactory-vault, devtools#20).
+# The CLI path is `dfl report --kind ...`, which also sets kind/scope/product
+# labels; a form can only set static labels, so the collector reads the
+# kind, scope and product from the fields below.
+name: Finding
+description: A problem met or an improvement opportunity, in DarkFactory or in a personal product.
+title: "[finding] "
+labels: ["finding"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This repository is **public**. From a private product give references
+        (path, commit sha, URL), never file contents, tokens or logs with secrets.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options:
+        - problem
+        - opportunity
+    validations:
+      required: true
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Scope
+      description: darkfactory for a repository of the project, product for anything else.
+      options:
+        - darkfactory
+        - product
+    validations:
+      required: true
+  - type: input
+    id: repo
+    attributes:
+      label: Repository
+      description: owner/name of the repository where it was seen.
+      placeholder: me/my-app
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: What was observed
+      description: The fact, without interpretation. A cause or a fix idea goes below.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: References
+      description: One per line — path:line at a sha, run id, PR or CI URL.
+      placeholder: me/my-app@abc1234:src/push.py:42
+  - type: textarea
+    id: idea
+    attributes:
+      label: Cause or improvement idea (optional)
