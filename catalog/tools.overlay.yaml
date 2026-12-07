@@ -226,7 +226,7 @@ tools:
     status: active
     verified: false
   devtools:make:catalog-render:
-    when: produce the markdown catalog page for the vault (components/tools.md)
+    when: produce the markdown catalog page for the vault (catalog/tools.md)
     outputs: markdown on stdout or --out FILE
     side_effects: [read-only]
     cost: free

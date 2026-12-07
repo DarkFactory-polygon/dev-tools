@@ -38,7 +38,7 @@ help:
 	@echo "  make findings-metrics — monthly metrics -> vault runs/metrics/YYYY-MM.md (MONTH=YYYY-MM; ARGS=--pr)"
 	@echo "  make catalog     — regenerate catalog/tools.generated.yaml, the agent-readable tool catalog (WORKSPACE=/path)"
 	@echo "  make catalog-check — drift between the code and the tool catalog + overlay contracts (WORKSPACE=/path; ARGS='--repo devtools=.' for one repo)"
-	@echo "  make catalog-render — the merged tool catalog as markdown (ARGS='--out FILE'; the vault page components/tools.md)"
+	@echo "  make catalog-render — the merged tool catalog as markdown (ARGS='--out FILE'; the vault page catalog/tools.md)"
 	@echo "  make df-eval ARGS='run --suite review --variant H:M --corpus <steward>/eval/corpus --out DIR' — regression evals, soft budget"
 	@echo "  make plan-check-selftest — self-test of the checker policy, without a workspace"
 	@echo "  make plan-check-fixture  — the checker verdict on a synthetic workspace (clean=0, stale=1)"

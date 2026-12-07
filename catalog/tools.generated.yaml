@@ -202,7 +202,7 @@ tools:
   repo: devtools
   kind: make
   invoke: make catalog-render
-  summary: the merged tool catalog as markdown (ARGS='--out FILE'; the vault page components/tools.md)
+  summary: the merged tool catalog as markdown (ARGS='--out FILE'; the vault page catalog/tools.md)
   source: catalog/__main__.py
   impl: uv run --frozen python -m catalog render $(ARGS)
   source_authority_root: false
