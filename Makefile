@@ -20,7 +20,7 @@ DFL_FAILURES ?= $(XDG_STATE_HOME)/darkfactory/failures
 MANIFEST ?= $(CURDIR)/release-manifest.toml
 
 .DEFAULT_GOAL := help
-.PHONY: help status fetch pull dirty branches bootstrap drift graph-drift plan-check plan-check-selftest findings-check findings-collect findings-metrics df-eval todo-context todo-work plan-check-fixture inbox issues morning evening snapshot fleet-report today salvage config-policy install arch-freshness arch-freshness-read behaviour-run spec-loop behaviour-console behaviour-tasks brief-propose brief-approve accept-pr preflight edge-check selfcheck selfcheck-dogfood criteria-close conductor sandbox-admit act-barrier
+.PHONY: help status fetch pull dirty branches bootstrap drift graph-drift plan-check plan-check-selftest findings-check findings-collect findings-metrics df-eval todo-context todo-work plan-check-fixture inbox issues morning evening snapshot fleet-report today salvage config-policy install arch-freshness arch-freshness-read behaviour-run spec-loop behaviour-console behaviour-tasks brief-propose brief-approve accept-pr preflight edge-check selfcheck selfcheck-dogfood criteria-close sandbox-admit act-barrier
 
 help:
 	@echo "Targets:"
@@ -124,6 +124,5 @@ brief-propose: ; @uv run --frozen python -m governance.brief_tools propose --run
 brief-approve: ; @uv run --frozen python -m governance.brief_tools approve --run "$(RUN)" --pr "$(PR)"
 preflight: ; @uv run --frozen python ./spec_run_preflight.py $(ARGS)
 edge-check:  ; @uv run --frozen python ./edge_check.py $(ARGS)
-conductor: ; @uv run --frozen python -m conductor $(ARGS) --root $(WORKSPACE)
 selfcheck: ; @uv run --frozen --group selfcheck python -m selfcheck --workspace $(WORKSPACE) --manifest $(MANIFEST) $(ARGS)
 selfcheck-dogfood: ; @SELFCHECK_REQUIRE_TOOLS=1 uv run --frozen --group selfcheck pytest tests/selfcheck -q && uv run --frozen --group selfcheck python -m selfcheck --workspace $(WORKSPACE) --manifest $(MANIFEST) --repo devtools --out out/selfcheck-dogfood --path 'selfcheck/**' --path 'tests/selfcheck/**' --path Makefile --path pyproject.toml
