@@ -163,7 +163,7 @@ def run(
                 # every finished call is spend, even one found after the stop
                 seen.add(result)
                 go_on = budget.add(_cost(result, out)) and go_on
-        if not go_on:
+        if not go_on and code is None:  # an exited run keeps its own code
             stopped = True
             proc.interrupt()
         if code is not None or stopped:

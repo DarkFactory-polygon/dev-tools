@@ -645,3 +645,18 @@ def test_stop_counts_every_result_of_the_same_poll(
     m = json.loads((out / cli.MANIFEST).read_text())
     assert m["cases_run"] == ["o.r-1", "o.r-2"]
     assert m["spent_usd"] == 1.0 and m["stopped_by"] == "human"
+
+
+def test_stop_does_not_mask_an_exit_in_the_same_poll(
+    corpus: Path, tmp_path: Path
+) -> None:
+    # review-eval wrote one result and already exited 2 when the human says stop
+    out = tmp_path / "run"
+    fake = FakeReviewEval(out, {"o.r-1": 3.0}, codes={"o.r-2": 2}, batch=2)
+    rc = cli.cmd_run(
+        _args(corpus, out, "--budget-usd", "1"),
+        budget=SoftBudget(1.0, ask=lambda p: "y"),
+        execute=fake,
+        spawn=fake.spawn,
+    )
+    assert rc == 2 and not fake.interrupted
