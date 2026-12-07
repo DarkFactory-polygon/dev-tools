@@ -437,7 +437,12 @@ def _help_dictionary(ref: str, *, own: bool) -> dict[str, str]:
     if not own:
         raise ExtractError(f"help_en {ref}: only allowed for {OWN_REPO} CLIs")
     module, _, attr = ref.partition(":")
-    value = getattr(importlib.import_module(module), attr)
+    try:
+        value = getattr(importlib.import_module(module), attr)
+    except (ImportError, AttributeError) as exc:
+        raise ExtractError(f"help_en {ref}: {exc}") from exc
+    if not isinstance(value, dict):
+        raise ExtractError(f"help_en {ref}: not a dict")
     return {str(k): str(v) for k, v in value.items()}
 
 

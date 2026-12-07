@@ -53,14 +53,18 @@ def check_entry(tool_id: str, entry: Any) -> list[str]:
             out += [
                 f"{where}: unknown side effect {e!r}"
                 for e in effects
-                if e not in SIDE_EFFECTS
+                if not isinstance(e, str) or e not in SIDE_EFFECTS
             ]
             if "read-only" in effects and len(effects) > 1:
                 out.append(f"{where}: read-only excludes every other side effect")
     for key, allowed in (("cost", COST), ("authority", AUTHORITY), ("status", STATUS)):
         if key in entry and entry[key] not in allowed:
             out.append(f"{where}: {key} must be one of {sorted(allowed)}")
-    if "llm-call" in (effects or []) and entry.get("cost") == "free":
+    if (
+        isinstance(effects, list)
+        and "llm-call" in effects
+        and entry.get("cost") == "free"
+    ):
         out.append(f"{where}: llm-call implies cost: paid")
     if "verified" in entry and not isinstance(entry["verified"], bool):
         out.append(f"{where}: verified must be true or false")

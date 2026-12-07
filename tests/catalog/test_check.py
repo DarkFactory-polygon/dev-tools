@@ -63,3 +63,9 @@ def test_generated_file_is_canonical() -> None:
     text = cli.GENERATED.read_text(encoding="utf-8")
     data = yaml.safe_load(text)
     assert cli.dump_generated(data["tools"]) == text
+
+
+def test_non_string_side_effect_is_a_violation_not_a_crash() -> None:
+    out = overlay.check_entry("x", dict(GOOD, side_effects=[["nested"], 3]))
+    assert sum("unknown side effect" in o for o in out) == 2
+    assert overlay.check_entry("x", dict(GOOD, side_effects="llm-call"))

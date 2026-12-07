@@ -171,3 +171,13 @@ def test_help_dictionary_only_for_own_repo(tmp_path: Path) -> None:
     )
     with pytest.raises(ExtractError):
         extract_repo("r", root, sources, ())
+
+
+@pytest.mark.parametrize(
+    "ref", ["catalog.nope:EN", "catalog.extract:nope", "catalog.extract:OWN_REPO"]
+)
+def test_bad_help_dictionary_is_an_extract_error(ref: str) -> None:
+    from catalog.extract import _help_dictionary
+
+    with pytest.raises(ExtractError):
+        _help_dictionary(ref, own=True)
