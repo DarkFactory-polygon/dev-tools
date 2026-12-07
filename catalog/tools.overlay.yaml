@@ -1,0 +1,1174 @@
+# Authored contract of every generated tool (tool-catalog/v1, DF-025).
+# Keys must equal the ids of tools.generated.yaml: `make catalog-check` fails
+# on a missing or orphaned contract. Vocabularies: catalog/overlay.py.
+# `verified` is the owner's flag: agents write false and never flip it.
+schema: tool-catalog/v1
+tools:
+  # ── devtools: dfl (DarkFactory lite pipeline, test mode) ──────────────
+  devtools:cli:dfl abandon:
+    when: drop an unfinished dfl run in the current repo so a new one can start
+    outputs: run state marked abandoned under ~/.local/state/darkfactory
+    side_effects: [writes-out]
+    cost: free
+    authority: human
+    status: active
+    verified: false
+    notes: destroys the run's progress; an agent proposes it, the owner runs it
+  devtools:cli:dfl answer:
+    when: answer an enterprise-track interview question, then continue the run
+    outputs: answer recorded in the run's interview journal; the next pipeline step runs
+    side_effects: [writes-out, writes-repo, llm-call, opens-pr]
+    cost: paid
+    authority: human
+    status: active
+    verified: false
+    notes: the answer is the stakeholder's words; an agent must not invent it
+  devtools:cli:dfl brief:
+    when: hand in the brief of a personal-track run (then dfl reply)
+    outputs: brief stored in the run state
+    side_effects: [writes-out]
+    cost: free
+    authority: human
+    status: active
+    verified: false
+  devtools:cli:dfl correct:
+    when: fix something the interview collected, in free text
+    outputs: corrected interview state; the next step re-runs
+    side_effects: [writes-out, llm-call]
+    cost: paid
+    authority: human
+    status: active
+    verified: false
+  devtools:cli:dfl init-repo:
+    when: prepare a colleague's repository for DarkFactory (templates)
+    outputs: branch darkfactory/init-repo and a PR with the templates
+    side_effects: [writes-repo, opens-pr]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:cli:dfl interview:
+    when: see what the interview has collected so far
+    outputs: interview summary on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:cli:dfl log:
+    when: read the log of the last dfl call (debugging a failure)
+    outputs: log on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:cli:dfl note:
+    when: record a line of the personal-run conversation into the interview journal
+    outputs: journal line appended
+    side_effects: [writes-out]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:cli:dfl pending:
+    when: find out which question a run is waiting on
+    outputs: the pending question on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:cli:dfl reply:
+    when: answer the question a run waits on (review, remarks-confirm, edge, manual, brief-confirm)
+    outputs: reply recorded; continue with dfl run
+    side_effects: [writes-out]
+    cost: free
+    authority: human
+    status: active
+    verified: false
+    notes: replies are owner decisions (review pauses, edge-check overrides)
+  devtools:cli:dfl report:
+    when: send the last dfl failure to the developers
+    outputs: an issue in DarkFactory-polygon/dev-tools (labels finding, kind:*)
+    side_effects: [github-write]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:cli:dfl run:
+    when: start a dfl run (--subject) or advance the current one by one step
+    outputs: next pipeline artifact (interview, brief, spec, PRs) and run state
+    side_effects: [writes-out, writes-repo, opens-pr, llm-call, spawns-agent]
+    cost: paid
+    authority: human
+    status: active
+    verified: false
+    notes: the darkfactory skill drives it conversationally; starting a run is the owner's call
+  devtools:cli:dfl status:
+    when: list the runs of the current repo and what comes next
+    outputs: run list on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+
+  # ── devtools: make targets ────────────────────────────────────────────
+  devtools:make:accept-pr:
+    when: accept a spec-runner integration PR (review, checks, agent merge via merge-pr.sh)
+    outputs: review verdict on the PR and, when everything is green, the merge
+    side_effects: [github-write, merges, llm-call]
+    cost: paid
+    authority: agent
+    status: active
+    verified: false
+    notes: the only sanctioned agent merge path (ADR-ECO-011); refuses authority-root PRs
+  devtools:make:act-barrier:
+    when: migration barrier of the review/v1 act - live approval requests without a marker
+    outputs: report on stdout; exit 0 empty, 1 live requests, 2 rejected, 3 incomplete
+    side_effects: [read-only]
+    cost: free
+    authority: human
+    status: active
+    verified: false
+    notes: --invalidate / --confirm-resolved record human decisions
+  devtools:make:arch-freshness:
+    when: check locally that steward's vendored prograph schemas and WS-005 evidence are fresh
+    outputs: report on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:make:arch-freshness-read:
+    when: read the arch-freshness status (overdue means unknown)
+    outputs: status on stdout, exit 2 when overdue
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:make:behaviour-console:
+    when: watch governance runs in a TUI
+    outputs: terminal UI
+    side_effects: [interactive]
+    cost: free
+    authority: human
+    status: active
+    verified: false
+  devtools:make:behaviour-run:
+    when: drive the governance runner directly (start, resume, verify, status)
+    outputs: run ledger under out/governance-runs, bundle PRs
+    side_effects: [writes-out, writes-repo, opens-pr, github-write, llm-call, spawns-agent]
+    cost: paid
+    authority: human
+    status: active
+    verified: false
+    notes: strict-mode pipeline; spec-loop is the operator button over it
+  devtools:make:behaviour-tasks:
+    when: produce the tasks.md spec from an approved bundle, or approve a bundle node (--approve-node)
+    outputs: a PR with the tasks spec; node approval candidate/finalize PRs
+    side_effects: [writes-repo, opens-pr, github-write]
+    cost: free
+    authority: human
+    status: active
+    verified: false
+    notes: node approval is a human act (DF-013); the finalize PR is merged by the agent
+  devtools:make:bootstrap:
+    when: install dependencies in every clone (uv sync, cargo build)
+    outputs: virtualenvs and build artifacts in the clones
+    side_effects: [writes-repo, network]
+    cost: free
+    authority: agent
+    status: deprecated
+    verified: false
+    notes: help still mentions arbiter, which is not a project repository
+  devtools:make:branches:
+    when: summary of local branches across the clones
+    outputs: table on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:make:brief-approve:
+    when: after the human merge of a brief PR, record the discovery approval and print the engineer-run command
+    outputs: discovery approval in the run; next command on stdout
+    side_effects: [writes-out, github-write]
+    cost: free
+    authority: human
+    status: active
+    verified: false
+  devtools:make:brief-propose:
+    when: turn a customer run in brief_ready into a brief PR with an approval request
+    outputs: brief PR (merged by a human with make human-merge)
+    side_effects: [writes-repo, opens-pr]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:make:catalog:
+    when: after adding, renaming or removing a Make target, CLI subcommand or skill
+    outputs: catalog/tools.generated.yaml rewritten
+    side_effects: [writes-repo]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+    notes: then write the new tool's contract in catalog/tools.overlay.yaml
+  devtools:make:catalog-check:
+    when: verify the tool catalog matches the code (CI, before a PR that touches entry points)
+    outputs: one line per drift or contract violation; exit 0/1/2
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:make:catalog-render:
+    when: produce the markdown catalog page for the vault (catalog/tools.md)
+    outputs: markdown on stdout or --out FILE
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:make:config-policy:
+    when: check the fleet's spec-runner configs against contracts/fleet-config-policy
+    outputs: deviations on stdout; exit 0 clean, 1 deviations, 3 protection unconfirmed
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:make:criteria-close:
+    when: close a workstream by the bundle oracle after its tasks ran
+    outputs: closure proposal PR (90-acceptance-closure.md), later the accepted stamp PR
+    side_effects: [writes-repo, opens-pr, github-write]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+    notes: PRs with human criteria get human-merge-required; the agent never merges those
+  devtools:make:df-eval:
+    when: run or compare regression evals (review suite via steward review-eval, edge-triage)
+    outputs: run directory with df-eval.json and metrics; compare report
+    side_effects: [writes-out, llm-call]
+    cost: paid
+    authority: human
+    status: active
+    verified: false
+    notes: soft budget (--budget-usd) warns, never auto-stops; paid runs need the owner's go
+  devtools:make:dirty:
+    when: list clones with uncommitted changes
+    outputs: list on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:make:drift:
+    when: check drift of vendored contracts
+    outputs: diff on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: deprecated
+    verified: false
+    notes: help names obs.py and report_benchmark, which belong to the pre-project ecosystem
+  devtools:make:evening:
+    when: end-of-day check - uncommitted work, feature branches, unpushed commits
+    outputs: report on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:make:fetch:
+    when: refresh every clone from its remote
+    outputs: updated remote refs
+    side_effects: [writes-repo, network]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:make:findings-check:
+    when: validate vault findings against finding/v1 (BASE=<ref> on a vault PR)
+    outputs: violations on stdout; exit 0/1/2
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:make:findings-collect:
+    when: turn machine signals (failed tasks, waivers, overrides, dfl failures, finding issues) into vault findings
+    outputs: new findings and occurrences in VAULT/findings; with ARGS=--pr one vault PR
+    side_effects: [writes-vault, opens-pr]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:make:findings-metrics:
+    when: compute the monthly product metrics from findings
+    outputs: VAULT/runs/metrics/YYYY-MM.md; with ARGS=--pr a vault PR
+    side_effects: [writes-vault, opens-pr]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:make:fleet-report:
+    when: markdown report on the fleet state
+    outputs: markdown on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: deprecated
+    verified: false
+    notes: needs ../github-checker, which is not a project repository
+  devtools:make:graph-drift:
+    when: compare the prograph graph with the registry integration map
+    outputs: drift report on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: deprecated
+    verified: false
+    notes: reads prograph-vault, a frozen archive outside the project (DF-020)
+  devtools:make:human-merge:
+    when: perform the human merge of a brief or approval candidate PR as a command
+    outputs: the PR merged from the operator's profile, pinned to the checked head
+    side_effects: [merges]
+    cost: free
+    authority: human
+    status: active
+    verified: false
+    notes: refuses the agent's profile; never bypasses branch protection
+  devtools:make:inbox:
+    when: start of a session - see incoming cross-repo requests (issues labelled inbox)
+    outputs: list on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:make:install:
+    when: clone the repositories of release-manifest.toml that are missing locally
+    outputs: new clones in the workspace
+    side_effects: [writes-repo, network]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:make:issues:
+    when: browse all open issues of the fleet and start tmux workers on chosen ones
+    outputs: terminal UI; worker sessions
+    side_effects: [interactive, spawns-agent]
+    cost: paid
+    authority: human
+    status: active
+    verified: false
+  devtools:make:morning:
+    when: start of the day - fetch, status, inbox
+    outputs: combined report on stdout
+    side_effects: [writes-repo, network]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+    notes: fetch only updates remote refs
+  devtools:make:plan-check:
+    when: check the cross-repo TODO/@blocked_by graph for stale waits (PF findings)
+    outputs: findings on stdout; exit 1 on errors
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:make:plan-check-fixture:
+    when: prove the plan checker's verdict on a synthetic workspace
+    outputs: pytest result
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:make:plan-check-selftest:
+    when: self-test of the plan-check policy without a workspace
+    outputs: self-test result
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:make:preflight:
+    when: before a spec-runner run in a neighbour repo
+    outputs: checklist on stdout (config, insteadOf, state DB, live smoke)
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:make:pull:
+    when: fast-forward every clean clone to its upstream
+    outputs: updated working trees
+    side_effects: [writes-repo, network]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:make:release-drift:
+    when: compare the manifest's repository set and pins with what is on disk
+    outputs: drift report on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:make:salvage:
+    when: find orphan worktrees, branches without a PR, unpushed default branches, stale locks
+    outputs: findings on stdout; empty means clean
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:make:sandbox-admit:
+    when: admit a claude binary under the authoring sandbox (macOS operator step)
+    outputs: protocol in docs/evidence, proposed admitted.toml record on stdout
+    side_effects: [writes-repo, llm-call]
+    cost: paid
+    authority: human
+    status: active
+    verified: false
+    notes: the admission record is authority-root; only a human merges it
+  devtools:make:selfcheck:
+    when: self-diagnostics of a repo or the fleet - bugs, dead code, duplicates, LLM call sites
+    outputs: out/selfcheck/<run>/report.{json,md}
+    side_effects: [writes-out]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+    notes: ARGS=--judge calls a model and is paid
+  devtools:make:selfcheck-dogfood:
+    when: test selfcheck itself and run it on its own package
+    outputs: pytest result and out/selfcheck-dogfood report
+    side_effects: [writes-out]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:make:snapshot:
+    when: full JSON of the fleet state
+    outputs: JSON on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: deprecated
+    verified: false
+    notes: needs ../github-checker, which is not a project repository
+  devtools:make:spec-loop:
+    when: operator button for a strict-mode run, from subject to approved tasks spec
+    outputs: run ledger, bundle PRs, approval requests, tasks spec PR
+    side_effects: [writes-out, writes-repo, opens-pr, github-write, llm-call, spawns-agent]
+    cost: paid
+    authority: human
+    status: active
+    verified: false
+  devtools:make:status:
+    when: branch, ahead/behind and dirty state of every clone
+    outputs: table on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:make:today:
+    when: what changed since midnight across the clones
+    outputs: commits and uncommitted work on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:make:todo-context:
+    when: before working on one TODO item - gather its body, epic, graph and docs
+    outputs: context pack on stdout (--json)
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  devtools:make:todo-work:
+    when: run one TODO item (plan by default, --mode execute only when execute_allowed)
+    outputs: plan or an agent run producing a PR
+    side_effects: [writes-repo, opens-pr, llm-call, spawns-agent]
+    cost: paid
+    authority: agent
+    status: active
+    verified: false
+
+  # ── devtools: skills ──────────────────────────────────────────────────
+  devtools:skill:darkfactory:
+    when: the person wants to run DarkFactory by conversation (new topic, continue, what is dfl waiting for)
+    outputs: dfl calls on the person's behalf
+    side_effects: [writes-out, writes-repo, opens-pr, llm-call]
+    cost: paid
+    authority: agent
+    status: active
+    verified: false
+    notes: answers and approvals still come from the person
+  devtools:skill:fleet-check:
+    when: periodic fleet health check
+    outputs: markdown fleet report delivered by PR
+    side_effects: [opens-pr]
+    cost: free
+    authority: agent
+    status: deprecated
+    verified: false
+    notes: targets prograph-vault, a frozen archive (DF-020); reports have no destination yet
+  devtools:skill:spec-bridge:
+    when: turn a finding or a request into a tasks.md spec for spec-runner in the owning repo
+    outputs: a draft spec PR in the owning repo (approval is human)
+    side_effects: [writes-repo, opens-pr]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+
+  # ── discovery ─────────────────────────────────────────────────────────
+  discovery:cli:discovery answer:
+    when: record a stakeholder's answer in a discovery session
+    outputs: session state updated
+    side_effects: [writes-out]
+    cost: free
+    authority: human
+    status: active
+    verified: false
+    notes: the answer must come from the stakeholder
+  discovery:cli:discovery approve:
+    when: approve a discovery brief after its human merge
+    outputs: approval recorded in the session
+    side_effects: [writes-out]
+    cost: free
+    authority: human
+    status: active
+    verified: false
+  discovery:cli:discovery brief:
+    when: write the discovery brief of a finished session
+    outputs: brief file at --out
+    side_effects: [writes-out]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  discovery:cli:discovery show:
+    when: show a discovery session
+    outputs: session on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  discovery:cli:discovery start:
+    when: start a discovery interview session (customer or engineer frame)
+    outputs: new session
+    side_effects: [writes-out]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  discovery:cli:discovery status:
+    when: see where a discovery session stands
+    outputs: status on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+
+  # ── discovery-toolkit ─────────────────────────────────────────────────
+  discovery-toolkit:cli:gate_check:
+    when: lint a discovery brief against DISCOVERY-BRIEF-CONTRACT.md
+    outputs: rule violations on stdout; exit 1 on errors
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  discovery-toolkit:skill:discovery-interview:
+    when: interview a stakeholder and produce a discovery brief
+    outputs: discovery-brief markdown
+    side_effects: [writes-repo]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+
+  # ── spec-runner ───────────────────────────────────────────────────────
+  spec-runner:cli:spec-runner audit:
+    when: static audit of the spec triangle before execution
+    outputs: findings on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner budget authorize:
+    when: raise a task or run cost ceiling with a recorded reason
+    outputs: new ceiling in the state file
+    side_effects: [writes-out]
+    cost: free
+    authority: human
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner change archive:
+    when: archive a completed change
+    outputs: spec/changes/<id> moved to spec/changes/archive/
+    side_effects: [writes-repo]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner change list:
+    when: list in-flight changes
+    outputs: list on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner change new:
+    when: start a new change with a tasks.md stub
+    outputs: spec/changes/<id>/
+    side_effects: [writes-repo]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner config:
+    when: apply a CLI profile preset to the config
+    outputs: config file updated
+    side_effects: [writes-repo]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner costs:
+    when: cost breakdown per task
+    outputs: table on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner doctor:
+    when: check that the configured CLI and model work (runs a real mini-task)
+    outputs: compatibility report
+    side_effects: [llm-call]
+    cost: paid
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner evidence:
+    when: inspect one run's evidence
+    outputs: evidence on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner harness trust:
+    when: confirm a restored and checked harness as the task's trusted baseline
+    outputs: baseline recorded in state
+    side_effects: [writes-out]
+    cost: free
+    authority: human
+    status: active
+    verified: false
+    notes: not a way around a refusal
+  spec-runner:cli:spec-runner logs:
+    when: read a task's logs
+    outputs: logs on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner mcp:
+    when: expose spec-runner state to an MCP client
+    outputs: read-only MCP server on stdio
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner plan:
+    when: plan tasks interactively with a model
+    outputs: tasks.md
+    side_effects: [writes-repo, llm-call, interactive]
+    cost: paid
+    authority: human
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner preflight:
+    when: what is missing before tasks can run
+    outputs: checklist on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner report:
+    when: traceability matrix of requirements, design and tasks
+    outputs: report on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner reset:
+    when: reset executor state
+    outputs: state DB reset
+    side_effects: [writes-out]
+    cost: free
+    authority: human
+    status: active
+    verified: false
+    notes: loses run history used by findings-collect
+  spec-runner:cli:spec-runner retry:
+    when: retry a failed task
+    outputs: new attempt (agent run, commits, PR)
+    side_effects: [writes-repo, opens-pr, llm-call, spawns-agent]
+    cost: paid
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner review-pr:
+    when: work through review-bot comments on a PR - verify, fix valid ones, push, reply
+    outputs: fix commits pushed, replies on the PR
+    side_effects: [writes-repo, github-write, llm-call, spawns-agent]
+    cost: paid
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner run:
+    when: execute the ready tasks of a spec
+    outputs: commits, task branches, PRs, state DB
+    side_effects: [writes-repo, writes-out, opens-pr, llm-call, spawns-agent]
+    cost: paid
+    authority: agent
+    status: active
+    verified: false
+    notes: run make preflight first
+  spec-runner:cli:spec-runner spec adopt:
+    when: bring an unmanaged spec file under spec-runner management
+    outputs: managed spec metadata
+    side_effects: [writes-repo]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner spec approve:
+    when: approve a spec stage
+    outputs: stage marked approved
+    side_effects: [writes-repo]
+    cost: free
+    authority: human
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner spec check:
+    when: refresh cached validation of a spec stage
+    outputs: validation cache
+    side_effects: [writes-out]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner spec reject:
+    when: reopen a spec stage as draft
+    outputs: stage marked draft
+    side_effects: [writes-repo]
+    cost: free
+    authority: human
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner spec status:
+    when: per-stage status of a spec
+    outputs: status on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner status:
+    when: execution status of tasks
+    outputs: status on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner stop:
+    when: stop a running executor gracefully
+    outputs: executor stops after the current task
+    side_effects: [writes-out]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner sync:
+    when: after a merge - pull base, prune merged run/task branches, check state
+    outputs: updated base, deleted merged branches
+    side_effects: [writes-repo, network]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner task block:
+    when: mark a task blocked
+    outputs: tasks.md updated
+    side_effects: [writes-repo]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner task check:
+    when: tick a checklist item of a task
+    outputs: tasks.md updated
+    side_effects: [writes-repo]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner task done:
+    when: mark a task complete
+    outputs: tasks.md updated
+    side_effects: [writes-repo]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner task export-gh:
+    when: export tasks to GitHub issues
+    outputs: issues created
+    side_effects: [github-write]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner task graph:
+    when: task dependency graph
+    outputs: graph on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner task list:
+    when: list tasks
+    outputs: list on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner task next:
+    when: which tasks are ready next
+    outputs: list on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner task show:
+    when: details of one task
+    outputs: task on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner task start:
+    when: mark a task started
+    outputs: tasks.md updated
+    side_effects: [writes-repo]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner task stats:
+    when: task statistics
+    outputs: stats on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner task sync-from-gh:
+    when: pull GitHub issue state into tasks.md
+    outputs: tasks.md updated
+    side_effects: [writes-repo]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner task sync-to-gh:
+    when: push task state to GitHub issues
+    outputs: issues updated
+    side_effects: [github-write]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner tdd abandon:
+    when: a confirmed red was wrong; start the TDD cycle again (the commit stays)
+    outputs: checkpoint abandoned
+    side_effects: [writes-out]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner tdd checkpoints:
+    when: list active TDD checkpoint ids
+    outputs: list on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner tdd complete:
+    when: a task finished by hand after the TDD gate refused - prove it, close it, unlock
+    outputs: task closed, files unlocked
+    side_effects: [writes-out, writes-repo]
+    cost: free
+    authority: human
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner tdd control:
+    when: run a waived task's negative control now
+    outputs: gate verdict on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner tdd reanchor:
+    when: carry a confirmed red to its rebased copy
+    outputs: checkpoint re-anchored
+    side_effects: [writes-out]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner tdd release:
+    when: a task is done - unlock the files its red froze
+    outputs: locks released
+    side_effects: [writes-out]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner tdd repair:
+    when: an edit to a locked file is legitimate - open a new lineage from a commit
+    outputs: new checkpoint lineage
+    side_effects: [writes-out]
+    cost: free
+    authority: human
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner tdd resume:
+    when: green is established - reinstate the task's confirmed red and its claims
+    outputs: checkpoint reinstated
+    side_effects: [writes-out]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner tdd status:
+    when: TDD checkpoints, claims and remedies
+    outputs: status on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner tui:
+    when: watch spec-runner in a read-only dashboard
+    outputs: terminal UI
+    side_effects: [interactive]
+    cost: free
+    authority: human
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner validate:
+    when: validate tasks and config before a run
+    outputs: errors on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner verify:
+    when: check post-execution compliance (--criteria for the bundle oracle)
+    outputs: verdict on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:cli:spec-runner watch:
+    when: keep executing tasks as they become ready
+    outputs: as spec-runner run, continuously
+    side_effects: [writes-repo, writes-out, opens-pr, llm-call, spawns-agent]
+    cost: paid
+    authority: human
+    status: active
+    verified: false
+    notes: unbounded spend; start only on the owner's go
+  spec-runner:cli:spec-runner-init:
+    when: install spec-runner's Claude Code skills into a project
+    outputs: skill files written
+    side_effects: [writes-repo]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  spec-runner:skill:spec-generator-skill:
+    when: write requirements, design and tasks specs for spec-runner
+    outputs: spec files
+    side_effects: [writes-repo]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+
+  # ── steward ───────────────────────────────────────────────────────────
+  steward:cli:gate-check:
+    when: lint a governance bundle against its profile's gates
+    outputs: violations on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  steward:cli:review-eval compare:
+    when: compare two review-eval runs on shared variants and cases
+    outputs: comparison on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  steward:cli:review-eval corpus candidates:
+    when: draft a corpus case from ai-prosto review history of a PR
+    outputs: draft case file
+    side_effects: [writes-repo, network]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  steward:cli:review-eval corpus materialize:
+    when: before a paid review-eval run - make sure every case's commits are in the bare cache
+    outputs: bare git cache filled
+    side_effects: [writes-out, network]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  steward:cli:review-eval corpus validate:
+    when: validate the corpus schema, ids and registry
+    outputs: violations; exit 2 on error
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  steward:cli:review-eval metrics:
+    when: recompute metrics and report from collected artifacts
+    outputs: metrics.json, report.md
+    side_effects: [writes-out]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  steward:cli:review-eval run:
+    when: run the review kit over the corpus and score it (usually via make df-eval)
+    outputs: run directory with verdicts and metrics
+    side_effects: [writes-out, llm-call]
+    cost: paid
+    authority: human
+    status: active
+    verified: false
+  steward:cli:steward adoption-scan:
+    when: before importing an external tool - pre-adoption scan
+    outputs: scan report
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  steward:cli:steward approval-facts:
+    when: materialise the approval-facts/v3 release-gate file
+    outputs: approval-facts file written atomically
+    side_effects: [writes-out]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  steward:cli:steward charter-check:
+    when: check charter schema 2 and workstream-code uniqueness
+    outputs: violations on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  steward:cli:steward proposal-intake:
+    when: admission check for an approved ProductProposal
+    outputs: verdict on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  steward:cli:steward risk-classify:
+    when: classify a change or a declared scope into a risk tier
+    outputs: tier on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  steward:cli:steward verdicts-verify:
+    when: verify the hash chain of a gate_verdicts.jsonl ledger
+    outputs: verdict on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  steward:cli:steward waivers-check:
+    when: validate waiver files, flag stale or forbidden ones
+    outputs: violations on stdout
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  steward:cli:steward-compile delegation:
+    when: emit the workstream to spec-runner authoring delegation manifest
+    outputs: manifest file
+    side_effects: [writes-out]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
+  steward:cli:steward-compile project-yaml:
+    when: emit the Maestro project.yaml for a bundle's decomposition
+    outputs: project.yaml
+    side_effects: [writes-out]
+    cost: free
+    authority: agent
+    status: active
+    verified: false
