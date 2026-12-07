@@ -157,12 +157,15 @@ def run(
     stopped = False
     while True:
         code = proc.poll()
+        go_on = True
         for result in sorted(out.glob(pattern)):
             if result not in seen:
+                # every finished call is spend, even one found after the stop
                 seen.add(result)
-                if not stopped and not budget.add(_cost(result, out)):
-                    stopped = True
-                    proc.interrupt()
+                go_on = budget.add(_cost(result, out)) and go_on
+        if not go_on:
+            stopped = True
+            proc.interrupt()
         if code is not None or stopped:
             break
         sleep(POLL_S)

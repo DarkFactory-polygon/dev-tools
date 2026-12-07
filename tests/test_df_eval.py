@@ -59,8 +59,11 @@ class FakeReviewEval:
     result per poll (usage_path relative to the run dir, as steward writes it)
     and exits with the code of the first failing case; `metrics` exits 0."""
 
-    def __init__(self, out: Path, costs: dict[str, float | None], codes=None):
+    def __init__(
+        self, out: Path, costs: dict[str, float | None], codes=None, batch: int = 1
+    ):
         self.out, self.costs, self.codes = out, costs, codes or {}
+        self.batch = batch  # results that appear between two polls
         self.calls: list[list[str]] = []
         self.interrupted = False
 
@@ -83,10 +86,11 @@ class FakeReviewEval:
                     json.dumps({**run, "finished": "2026-12-06T00:00:00Z"})
                 )
             else:
-                case = self.pending.pop(0)
-                if self.codes.get(case, 0) >= 2:
-                    self.code = self.codes[case]
-                else:
+                for _ in range(min(self.batch, len(self.pending))):
+                    case = self.pending.pop(0)
+                    if self.codes.get(case, 0) >= 2:
+                        self.code = self.codes[case]
+                        break
                     self._write(case)
         return self.code
 
@@ -624,3 +628,20 @@ def test_budget_message_keeps_small_limits(capsys) -> None:
     b.add(0.0177)
     err = capsys.readouterr().err
     assert "Budget 0.001 USD" in err and "spent 0.0177" in err
+
+
+def test_stop_counts_every_result_of_the_same_poll(
+    corpus: Path, tmp_path: Path
+) -> None:
+    # two results land between polls; the human stops after the first one
+    out = tmp_path / "run"
+    fake = FakeReviewEval(out, {"o.r-1": 0.75, "o.r-2": 0.25, "o.r-3": 1.0}, batch=2)
+    cli.cmd_run(
+        _args(corpus, out, "--budget-usd", "0.5"),
+        budget=SoftBudget(0.5, ask=lambda p: "y"),
+        execute=fake,
+        spawn=fake.spawn,
+    )
+    m = json.loads((out / cli.MANIFEST).read_text())
+    assert m["cases_run"] == ["o.r-1", "o.r-2"]
+    assert m["spent_usd"] == 1.0 and m["stopped_by"] == "human"
