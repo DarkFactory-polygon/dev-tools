@@ -110,7 +110,7 @@ until = 2027-09-30
 rule = "deptry/DEP004"
 path = "conductor/snapshot.py"
 repo = "devtools"
-reason = "jsonschema — в рантайм-группе conductor (default-groups), deptry группы не различает (#511)"
+reason = "jsonschema — в рантайм-группе conductor (frozen 2026-12-07, вне default-groups), deptry группы не различает (#511)"
 until = 2027-09-30
 
 [[allow]]

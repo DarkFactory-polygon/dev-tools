@@ -5,6 +5,11 @@ description: Советчик флота — что сейчас главное,
 
 # conductor — советчик (срез 0)
 
+> **FROZEN (owner ruling 2026-12-07).** conductor is not run: `make conductor`
+> is gone and its group is not installed by default. Do not use this skill
+> unless the owner unfreezes conductor; then run the commands below as
+> `uv run --frozen --group conductor python -m conductor <ARGS> --root <workspace>`.
+
 Ничего не пишет во флот. Команды — из devtools:
 
 - `make conductor ARGS=status` — фокусы, очередь с `why`, «нужны решения»,

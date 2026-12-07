@@ -15,7 +15,11 @@ dependencies = [
 
 [tool.uv]
 package = false
-default-groups = ["dev", "conductor"]
+# conductor is FROZEN (owner ruling 2026-12-07, like strict mode df/): its
+# group is not installed by default; code and tests stay in the tree. Run it
+# explicitly: `uv run --frozen --group conductor python -m conductor …`,
+# tests: `uv run --frozen --group conductor pytest tests/conductor`.
+default-groups = ["dev"]
 
 [tool.uv.sources]
 # The package lives in this repository (moved from dispatcher@f7f2cbc,
@@ -45,8 +49,9 @@ governance = [
     "steward",
     "textual>=1",
 ]
-# conductor срез 1: JWT App (RS256). Входит в default-groups — CI (`uv sync`)
-# и служба (`uv run --frozen`) ставят её без правок .github/ и unit-файла.
+# conductor срез 1: JWT App (RS256). FROZEN 2026-12-07: not in default-groups,
+# install explicitly with `--group conductor` (the unit files in
+# deploy/conductor/ pass it).
 # jsonschema — рантайм conductor: снимок сверяется со схемой до записи (#511).
 conductor = ["jsonschema>=4", "pyjwt[crypto]>=2.8"]
 selfcheck = [
@@ -65,7 +70,10 @@ testpaths = ["tests"]
 pythonpath = ["."]
 # `slow`: full enumerations outside CI (df crash matrix, Task 9 R49); run
 # them with `pytest -m slow` (the last `-m` wins over this default).
-addopts = "-m 'not slow and not harness and not network'"
+# tests/conductor is ignored by default: conductor is frozen (2026-12-07). An
+# explicit path still collects it: `pytest tests/conductor` with the
+# `conductor` group.
+addopts = "-m 'not slow and not harness and not network' --ignore=tests/conductor"
 # `harness`: real harness binaries under sandbox-exec (df probe isolation,
 # Task 11-B); opt-in with `pytest -m harness`, and each test skips unless
 # the binary with its pinned SHA-256 is present.

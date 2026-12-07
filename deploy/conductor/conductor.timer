@@ -1,3 +1,5 @@
+# FROZEN (owner ruling 2026-12-07): do not enable this timer. See
+# deploy/conductor/README.md.
 [Unit]
 Description=conductor: hourly advisor run
 

@@ -1,5 +1,14 @@
 # conductor on a VPS — slice 0 (advisor, level 0)
 
+> **FROZEN (owner ruling 2026-12-07).** conductor is frozen the same way as
+> strict mode (`df/`): the code, tests and these deploy files stay, but nothing
+> runs it. Its dependency group is out of `default-groups`, `make conductor` is
+> gone, and `tests/conductor` is not in the default test run. Do not install or
+> enable `conductor.timer`; on a host where it is enabled, stop it with
+> `sudo systemctl disable --now conductor.timer`. The unit files pass
+> `--group conductor` so they still work if conductor is unfrozen. Candidate
+> for removal after a month without use (cleanup plan §8).
+
 Slice 0 **writes nothing** into the fleet: a run reads the clones and GitHub and
 writes a snapshot into `/srv/conductor/state/runs/<run_id>/`. No GitHub App is
 needed.
