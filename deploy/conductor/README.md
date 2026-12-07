@@ -7,7 +7,8 @@
 > enable `conductor.timer`; on a host where it is enabled, stop it with
 > `sudo systemctl disable --now conductor.timer`. The unit files pass
 > `--group conductor` so they still work if conductor is unfrozen. Candidate
-> for removal after a month without use (cleanup plan §8).
+> for removal after a month without use (cleanup plan §8). The steps below are
+> kept only for reference and for an unfreeze; do not follow them while frozen.
 
 Slice 0 **writes nothing** into the fleet: a run reads the clones and GitHub and
 writes a snapshot into `/srv/conductor/state/runs/<run_id>/`. No GitHub App is

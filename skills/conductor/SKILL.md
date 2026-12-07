@@ -7,18 +7,17 @@ description: Советчик флота — что сейчас главное,
 
 > **FROZEN (owner ruling 2026-12-07).** conductor is not run: `make conductor`
 > is gone and its group is not installed by default. Do not use this skill
-> unless the owner unfreezes conductor; then run the commands below as
-> `uv run --frozen --group conductor python -m conductor <ARGS> --root <workspace>`.
+> unless the owner unfreezes conductor; the commands below are for that case.
 
 Ничего не пишет во флот. Команды — из devtools:
 
-- `make conductor ARGS=status` — фокусы, очередь с `why`, «нужны решения»,
+- `uv run --frozen --group conductor python -m conductor status --root <workspace>` — фокусы, очередь с `why`, «нужны решения»,
   циклы, ожидания, вопросы владельцу.
-- `make conductor ARGS="why <node>"` — цепочка от узла до листьев с
+- `… python -m conductor why <node> --root <workspace>` — цепочка от узла до листьев с
   `need/actor`; `<node>` — `todo://<repo>/<id>`, `<repo>#<N>` или `<repo>!<N>`.
-- `make conductor ARGS="plan --level 3"` — что conductor сделал бы на уровне 3
+- `… python -m conductor plan --level 3 --root <workspace>` — что conductor сделал бы на уровне 3
   (`launch?` — authority-root ещё не проверяется).
-- `make conductor ARGS="record out/conductor/replays/<дата>"` — сохранить входы;
+- `… python -m conductor record out/conductor/replays/<дата> --root <workspace>` — сохранить входы;
   `python -m conductor status --replay <dir>/inputs.json` — разбор без сети.
 
 Отвечая пользователю, цитируй строку `why` и называй `partial`, если граф
