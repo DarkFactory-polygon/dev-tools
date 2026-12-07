@@ -1,0 +1,31 @@
+# What the generator cannot learn from pyproject.toml / Makefile alone.
+# Keep this file small: every line here is a claim a human has to keep true.
+
+[skills]
+# Skill roots, relative to each repository clone.
+globs = ["skills/*/SKILL.md", ".claude/skills/*/SKILL.md", "src/*/skills/*/SKILL.md"]
+# Examples and templates shipped for other projects are not our tools.
+exclude = ["examples/*", "*/templates/*"]
+
+# CLIs that are not [project.scripts]. `file` is scanned for subcommands.
+[[cli]]
+repo = "devtools"
+name = "dfl"
+file = "lite/dfl.py"
+help_en = "lite.i18n_en:EN"
+invoke = "dfl"   # wrapper installed by lite/install.py into ~/.local/bin
+
+[[cli]]
+repo = "discovery-toolkit"
+name = "gate_check"
+file = "gate_check.py"
+invoke = "uv run gate_check.py"
+
+# Entries left out on purpose. Every exclusion carries a reason.
+[[exclude]]
+id = "devtools:skill:conductor"
+reason = "conductor is frozen (owner ruling 2026-12-07)"
+
+[[exclude]]
+id = "spec-runner:cli:spec-task *"
+reason = "deprecated alias of `spec-runner task …` (spec-runner README)"
