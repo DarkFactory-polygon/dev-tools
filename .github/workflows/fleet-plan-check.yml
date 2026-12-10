@@ -127,3 +127,8 @@ jobs:
         env:
           DOMAIN_EXIT: ${{ steps.check.outputs.domain_exit }}
         run: exit "${DOMAIN_EXIT:-4}"
+
+      # Tool catalog drift across the fleet (DF-025)
+      - name: catalog-check
+        if: ${{ always() && steps.fleet.outcome == 'success' }}
+        run: make catalog-check WORKSPACE="$RUNNER_TEMP/ws"        
