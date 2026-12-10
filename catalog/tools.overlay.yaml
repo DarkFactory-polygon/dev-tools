@@ -8,7 +8,7 @@ tools:
   # ── devtools: dfl (DarkFactory lite pipeline, test mode) ──────────────
   devtools:cli:dfl abandon:
     when: drop an unfinished dfl run in the current repo so a new one can start
-    outputs: run state archived under ~/.local/state/darkfactory
+    outputs: run state archived under out/governance-runs-abandoned/<UTC time>/ or out/personal-runs-abandoned/<UTC time>/
     side_effects: [writes-out]
     cost: free
     authority: human
