@@ -6,7 +6,8 @@ from typing import Any
 
 SCHEMA = "tool-catalog/v1"
 
-#: closed vocabulary; a new effect is a schema change, not a free-text value
+#: Union of effects across all modes of an entry point, including optional flags.
+#: Closed vocabulary; a new effect is a schema change, not a free-text value.
 SIDE_EFFECTS = frozenset(
     {
         "read-only",  # reads files / git / GitHub, writes nothing anywhere

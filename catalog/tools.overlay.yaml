@@ -1,19 +1,20 @@
 # Authored contract of every generated tool (tool-catalog/v1, DF-025).
 # Keys must equal the ids of tools.generated.yaml: `make catalog-check` fails
 # on a missing or orphaned contract. Vocabularies: catalog/overlay.py.
-# `verified` is the owner's flag: agents write false and never flip it.
+# `verified` is the owner's flag: agents default to false and change it only
+# on the owner's explicit instruction.
 schema: tool-catalog/v1
 tools:
   # ── devtools: dfl (DarkFactory lite pipeline, test mode) ──────────────
   devtools:cli:dfl abandon:
     when: drop an unfinished dfl run in the current repo so a new one can start
-    outputs: run state marked abandoned under ~/.local/state/darkfactory
+    outputs: run state archived under out/governance-runs-abandoned/<UTC time>/ or out/personal-runs-abandoned/<UTC time>/
     side_effects: [writes-out]
     cost: free
     authority: human
     status: active
-    verified: false
-    notes: destroys the run's progress; an agent proposes it, the owner runs it
+    verified: true
+    notes: removes the run from active runs while preserving its state in the archive; an agent proposes it, the owner runs it
   devtools:cli:dfl answer:
     when: answer an enterprise-track interview question, then continue the run
     outputs: answer recorded in the run's interview journal; the next pipeline step runs
@@ -21,7 +22,7 @@ tools:
     cost: paid
     authority: human
     status: active
-    verified: false
+    verified: true
     notes: the answer is the stakeholder's words; an agent must not invent it
   devtools:cli:dfl brief:
     when: hand in the brief of a personal-track run (then dfl reply)
@@ -30,7 +31,7 @@ tools:
     cost: free
     authority: human
     status: active
-    verified: false
+    verified: true
   devtools:cli:dfl correct:
     when: fix something the interview collected, in free text
     outputs: corrected interview state; the next step re-runs
@@ -38,7 +39,7 @@ tools:
     cost: paid
     authority: human
     status: active
-    verified: false
+    verified: true
   devtools:cli:dfl init-repo:
     when: prepare a colleague's repository for DarkFactory (templates)
     outputs: branch darkfactory/init-repo and a PR with the templates
@@ -46,7 +47,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:cli:dfl interview:
     when: see what the interview has collected so far
     outputs: interview summary on stdout
@@ -54,7 +55,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:cli:dfl log:
     when: read the log of the last dfl call (debugging a failure)
     outputs: log on stdout
@@ -62,7 +63,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:cli:dfl note:
     when: record a line of the personal-run conversation into the interview journal
     outputs: journal line appended
@@ -70,7 +71,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:cli:dfl pending:
     when: find out which question a run is waiting on
     outputs: the pending question on stdout
@@ -78,7 +79,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:cli:dfl reply:
     when: answer the question a run waits on (review, remarks-confirm, edge, manual, brief-confirm)
     outputs: reply recorded; continue with dfl run
@@ -86,7 +87,7 @@ tools:
     cost: free
     authority: human
     status: active
-    verified: false
+    verified: true
     notes: replies are owner decisions (review pauses, edge-check overrides)
   devtools:cli:dfl report:
     when: send the last dfl failure to the developers
@@ -95,7 +96,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:cli:dfl run:
     when: start a dfl run (--subject) or advance the current one by one step
     outputs: next pipeline artifact (interview, brief, spec, PRs) and run state
@@ -103,7 +104,7 @@ tools:
     cost: paid
     authority: human
     status: active
-    verified: false
+    verified: true
     notes: the darkfactory skill drives it conversationally; starting a run is the owner's call
   devtools:cli:dfl status:
     when: list the runs of the current repo and what comes next
@@ -112,7 +113,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
 
   # ── devtools: make targets ────────────────────────────────────────────
   devtools:make:accept-pr:
@@ -122,25 +123,25 @@ tools:
     cost: paid
     authority: agent
     status: active
-    verified: false
+    verified: true
     notes: the only sanctioned agent merge path (ADR-ECO-011); refuses authority-root PRs
   devtools:make:act-barrier:
     when: migration barrier of the review/v1 act - live approval requests without a marker
-    outputs: report on stdout; exit 0 empty, 1 live requests, 2 rejected, 3 incomplete
-    side_effects: [read-only]
+    outputs: report on stdout; with --invalidate, a PR comment and invalidated requests in the local ledger; exit 0 empty, 1 live requests, 2 rejected, 3 incomplete
+    side_effects: [github-write, writes-out]
     cost: free
     authority: human
     status: active
-    verified: false
-    notes: --invalidate / --confirm-resolved record human decisions
+    verified: true
+    notes: --invalidate writes a migration marker and updates the local ledger; --confirm-resolved and --attest-drained supply human attestations for the check
   devtools:make:arch-freshness:
     when: check locally that steward's vendored prograph schemas and WS-005 evidence are fresh
-    outputs: report on stdout
-    side_effects: [read-only]
+    outputs: report on stdout and out/arch-evidence-freshness/status.json
+    side_effects: [writes-out]
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:make:arch-freshness-read:
     when: read the arch-freshness status (overdue means unknown)
     outputs: status on stdout, exit 2 when overdue
@@ -148,7 +149,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:make:behaviour-console:
     when: watch governance runs in a TUI
     outputs: terminal UI
@@ -156,7 +157,7 @@ tools:
     cost: free
     authority: human
     status: active
-    verified: false
+    verified: true
   devtools:make:behaviour-run:
     when: drive the governance runner directly (start, resume, verify, status)
     outputs: run ledger under out/governance-runs, bundle PRs
@@ -164,16 +165,16 @@ tools:
     cost: paid
     authority: human
     status: active
-    verified: false
+    verified: true
     notes: strict-mode pipeline; spec-loop is the operator button over it
   devtools:make:behaviour-tasks:
     when: produce the tasks.md spec from an approved bundle, or approve a bundle node (--approve-node)
-    outputs: a PR with the tasks spec; node approval candidate/finalize PRs
-    side_effects: [writes-repo, opens-pr, github-write]
+    outputs: a PR with the tasks spec; with --approve-node, node approval candidate/finalize PRs and an agent merge of the finalize PR when policy allows
+    side_effects: [writes-repo, opens-pr, github-write, merges]
     cost: free
     authority: human
     status: active
-    verified: false
+    verified: true
     notes: node approval is a human act (DF-013); the finalize PR is merged by the agent
   devtools:make:bootstrap:
     when: install dependencies in every clone (uv sync, cargo build)
@@ -182,7 +183,7 @@ tools:
     cost: free
     authority: agent
     status: deprecated
-    verified: false
+    verified: true
     notes: help still mentions arbiter, which is not a project repository
   devtools:make:branches:
     when: summary of local branches across the clones
@@ -191,7 +192,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:make:brief-approve:
     when: after the human merge of a brief PR, record the discovery approval and print the engineer-run command
     outputs: discovery approval in the run; next command on stdout
@@ -199,7 +200,7 @@ tools:
     cost: free
     authority: human
     status: active
-    verified: false
+    verified: true
   devtools:make:brief-propose:
     when: turn a customer run in brief_ready into a brief PR with an approval request
     outputs: brief PR (merged by a human with make human-merge)
@@ -207,7 +208,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:make:catalog:
     when: after adding, renaming or removing a Make target, CLI subcommand or skill
     outputs: catalog/tools.generated.yaml rewritten
@@ -215,7 +216,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
     notes: then write the new tool's contract in catalog/tools.overlay.yaml
   devtools:make:catalog-check:
     when: verify the tool catalog matches the code (CI, before a PR that touches entry points)
@@ -224,15 +225,16 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:make:catalog-render:
     when: produce the markdown catalog page for the vault (catalog/tools.md)
-    outputs: markdown on stdout or --out FILE
-    side_effects: [read-only]
+    outputs: markdown on stdout; with --out FILE, markdown written to the selected file
+    side_effects: [writes-repo, writes-vault, writes-out]
     cost: free
     authority: agent
     status: active
-    verified: false
+    notes: stdout mode writes no file; --out writes to the selected repository, vault or report/state destination
+    verified: true
   devtools:make:config-policy:
     when: check the fleet's spec-runner configs against contracts/fleet-config-policy
     outputs: deviations on stdout; exit 0 clean, 1 deviations, 3 protection unconfirmed
@@ -240,7 +242,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:make:criteria-close:
     when: close a workstream by the bundle oracle after its tasks ran
     outputs: closure proposal PR (90-acceptance-closure.md), later the accepted stamp PR
@@ -248,7 +250,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
     notes: PRs with human criteria get human-merge-required; the agent never merges those
   devtools:make:df-eval:
     when: run or compare regression evals (review suite via steward review-eval, edge-triage)
@@ -257,7 +259,7 @@ tools:
     cost: paid
     authority: human
     status: active
-    verified: false
+    verified: true
     notes: soft budget (--budget-usd) warns, never auto-stops; paid runs need the owner's go
   devtools:make:dirty:
     when: list clones with uncommitted changes
@@ -266,7 +268,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:make:drift:
     when: check drift of vendored contracts
     outputs: diff on stdout
@@ -274,7 +276,7 @@ tools:
     cost: free
     authority: agent
     status: deprecated
-    verified: false
+    verified: true
     notes: help names obs.py and report_benchmark, which belong to the pre-project ecosystem
   devtools:make:evening:
     when: end-of-day check - uncommitted work, feature branches, unpushed commits
@@ -283,7 +285,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:make:fetch:
     when: refresh every clone from its remote
     outputs: updated remote refs
@@ -291,7 +293,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:make:findings-check:
     when: validate vault findings against finding/v1 (BASE=<ref> on a vault PR)
     outputs: violations on stdout; exit 0/1/2
@@ -299,7 +301,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:make:findings-collect:
     when: turn machine signals (failed tasks, waivers, overrides, dfl failures, finding issues) into vault findings
     outputs: new findings and occurrences in VAULT/findings; with ARGS=--pr one vault PR
@@ -307,7 +309,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:make:findings-metrics:
     when: compute the monthly product metrics from findings
     outputs: VAULT/runs/metrics/YYYY-MM.md; with ARGS=--pr a vault PR
@@ -315,7 +317,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:make:fleet-report:
     when: markdown report on the fleet state
     outputs: markdown on stdout
@@ -323,7 +325,7 @@ tools:
     cost: free
     authority: agent
     status: deprecated
-    verified: false
+    verified: true
     notes: needs ../github-checker, which is not a project repository
   devtools:make:graph-drift:
     when: compare the prograph graph with the registry integration map
@@ -332,7 +334,7 @@ tools:
     cost: free
     authority: agent
     status: deprecated
-    verified: false
+    verified: true
     notes: reads prograph-vault, a frozen archive outside the project (DF-020)
   devtools:make:human-merge:
     when: perform the human merge of a brief or approval candidate PR as a command
@@ -341,7 +343,7 @@ tools:
     cost: free
     authority: human
     status: active
-    verified: false
+    verified: true
     notes: refuses the agent's profile; never bypasses branch protection
   devtools:make:inbox:
     when: start of a session - see incoming cross-repo requests (issues labelled inbox)
@@ -350,7 +352,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:make:install:
     when: clone the repositories of release-manifest.toml that are missing locally
     outputs: new clones in the workspace
@@ -358,7 +360,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:make:issues:
     when: browse all open issues of the fleet and start tmux workers on chosen ones
     outputs: terminal UI; worker sessions
@@ -366,7 +368,7 @@ tools:
     cost: paid
     authority: human
     status: active
-    verified: false
+    verified: true
   devtools:make:morning:
     when: start of the day - fetch, status, inbox
     outputs: combined report on stdout
@@ -374,7 +376,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
     notes: fetch only updates remote refs
   devtools:make:plan-check:
     when: check the cross-repo TODO/@blocked_by graph for stale waits (PF findings)
@@ -383,7 +385,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:make:plan-check-fixture:
     when: prove the plan checker's verdict on a synthetic workspace
     outputs: pytest result
@@ -391,7 +393,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:make:plan-check-selftest:
     when: self-test of the plan-check policy without a workspace
     outputs: self-test result
@@ -399,7 +401,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:make:preflight:
     when: before a spec-runner run in a neighbour repo
     outputs: checklist on stdout (config, insteadOf, state DB, live smoke)
@@ -407,7 +409,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:make:pull:
     when: fast-forward every clean clone to its upstream
     outputs: updated working trees
@@ -415,7 +417,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:make:release-drift:
     when: compare the manifest's repository set and pins with what is on disk
     outputs: drift report on stdout
@@ -423,7 +425,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:make:salvage:
     when: find orphan worktrees, branches without a PR, unpushed default branches, stale locks
     outputs: findings on stdout; empty means clean
@@ -431,7 +433,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:make:sandbox-admit:
     when: admit a claude binary under the authoring sandbox (macOS operator step)
     outputs: protocol in docs/evidence, proposed admitted.toml record on stdout
@@ -439,17 +441,17 @@ tools:
     cost: paid
     authority: human
     status: active
-    verified: false
+    verified: true
     notes: the admission record is authority-root; only a human merges it
   devtools:make:selfcheck:
     when: self-diagnostics of a repo or the fleet - bugs, dead code, duplicates, LLM call sites
     outputs: out/selfcheck/<run>/report.{json,md}
-    side_effects: [writes-out]
-    cost: free
+    side_effects: [writes-out, llm-call]
+    cost: paid
     authority: agent
     status: active
-    verified: false
-    notes: ARGS=--judge calls a model and is paid
+    verified: true
+    notes: the default scan is free; ARGS=--judge calls a model and is paid
   devtools:make:selfcheck-dogfood:
     when: test selfcheck itself and run it on its own package
     outputs: pytest result and out/selfcheck-dogfood report
@@ -457,7 +459,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:make:snapshot:
     when: full JSON of the fleet state
     outputs: JSON on stdout
@@ -465,7 +467,7 @@ tools:
     cost: free
     authority: agent
     status: deprecated
-    verified: false
+    verified: true
     notes: needs ../github-checker, which is not a project repository
   devtools:make:spec-loop:
     when: operator button for a strict-mode run, from subject to approved tasks spec
@@ -474,7 +476,7 @@ tools:
     cost: paid
     authority: human
     status: active
-    verified: false
+    verified: true
   devtools:make:status:
     when: branch, ahead/behind and dirty state of every clone
     outputs: table on stdout
@@ -482,7 +484,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:make:today:
     when: what changed since midnight across the clones
     outputs: commits and uncommitted work on stdout
@@ -490,7 +492,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:make:todo-context:
     when: before working on one TODO item - gather its body, epic, graph and docs
     outputs: context pack on stdout (--json)
@@ -498,7 +500,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   devtools:make:todo-work:
     when: run one TODO item (plan by default, --mode execute only when execute_allowed)
     outputs: plan or an agent run producing a PR
@@ -506,7 +508,7 @@ tools:
     cost: paid
     authority: agent
     status: active
-    verified: false
+    verified: true
 
   # ── devtools: skills ──────────────────────────────────────────────────
   devtools:skill:darkfactory:
@@ -516,7 +518,7 @@ tools:
     cost: paid
     authority: agent
     status: active
-    verified: false
+    verified: true
     notes: answers and approvals still come from the person
   devtools:skill:fleet-check:
     when: periodic fleet health check
@@ -525,7 +527,7 @@ tools:
     cost: free
     authority: agent
     status: deprecated
-    verified: false
+    verified: true
     notes: targets prograph-vault, a frozen archive (DF-020); reports have no destination yet
   devtools:skill:spec-bridge:
     when: turn a finding or a request into a tasks.md spec for spec-runner in the owning repo
@@ -534,7 +536,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
 
   # ── discovery ─────────────────────────────────────────────────────────
   discovery:cli:discovery answer:
@@ -544,7 +546,7 @@ tools:
     cost: free
     authority: human
     status: active
-    verified: false
+    verified: true
     notes: the answer must come from the stakeholder
   discovery:cli:discovery approve:
     when: approve a discovery brief after its human merge
@@ -553,7 +555,7 @@ tools:
     cost: free
     authority: human
     status: active
-    verified: false
+    verified: true
   discovery:cli:discovery brief:
     when: write the discovery brief of a finished session
     outputs: brief file at --out
@@ -561,7 +563,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   discovery:cli:discovery show:
     when: show a discovery session
     outputs: session on stdout
@@ -569,7 +571,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   discovery:cli:discovery start:
     when: start a discovery interview session (customer or engineer frame)
     outputs: new session
@@ -577,7 +579,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   discovery:cli:discovery status:
     when: see where a discovery session stands
     outputs: status on stdout
@@ -585,7 +587,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
 
   # ── discovery-toolkit ─────────────────────────────────────────────────
   discovery-toolkit:cli:gate_check:
@@ -595,7 +597,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   discovery-toolkit:skill:discovery-interview:
     when: interview a stakeholder and produce a discovery brief
     outputs: discovery-brief markdown
@@ -603,7 +605,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
 
   # ── spec-runner ───────────────────────────────────────────────────────
   spec-runner:cli:spec-runner audit:
@@ -613,7 +615,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner budget authorize:
     when: raise a task or run cost ceiling with a recorded reason
     outputs: new ceiling in the state file
@@ -621,7 +623,7 @@ tools:
     cost: free
     authority: human
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner change archive:
     when: archive a completed change
     outputs: spec/changes/<id> moved to spec/changes/archive/
@@ -629,7 +631,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner change list:
     when: list in-flight changes
     outputs: list on stdout
@@ -637,7 +639,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner change new:
     when: start a new change with a tasks.md stub
     outputs: spec/changes/<id>/
@@ -645,7 +647,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner config:
     when: apply a CLI profile preset to the config
     outputs: config file updated
@@ -653,7 +655,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner costs:
     when: cost breakdown per task
     outputs: table on stdout
@@ -661,7 +663,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner doctor:
     when: check that the configured CLI and model work (runs a real mini-task)
     outputs: compatibility report
@@ -669,7 +671,7 @@ tools:
     cost: paid
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner evidence:
     when: inspect one run's evidence
     outputs: evidence on stdout
@@ -677,7 +679,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner harness trust:
     when: confirm a restored and checked harness as the task's trusted baseline
     outputs: baseline recorded in state
@@ -685,7 +687,7 @@ tools:
     cost: free
     authority: human
     status: active
-    verified: false
+    verified: true
     notes: not a way around a refusal
   spec-runner:cli:spec-runner logs:
     when: read a task's logs
@@ -694,7 +696,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner mcp:
     when: expose spec-runner state to an MCP client
     outputs: read-only MCP server on stdio
@@ -702,7 +704,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner plan:
     when: plan tasks interactively with a model
     outputs: tasks.md
@@ -710,7 +712,7 @@ tools:
     cost: paid
     authority: human
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner preflight:
     when: what is missing before tasks can run
     outputs: checklist on stdout
@@ -718,7 +720,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner report:
     when: traceability matrix of requirements, design and tasks
     outputs: report on stdout
@@ -726,7 +728,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner reset:
     when: reset executor state
     outputs: state DB reset
@@ -734,7 +736,7 @@ tools:
     cost: free
     authority: human
     status: active
-    verified: false
+    verified: true
     notes: loses run history used by findings-collect
   spec-runner:cli:spec-runner retry:
     when: retry a failed task
@@ -743,7 +745,7 @@ tools:
     cost: paid
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner review-pr:
     when: work through review-bot comments on a PR - verify, fix valid ones, push, reply
     outputs: fix commits pushed, replies on the PR
@@ -751,7 +753,7 @@ tools:
     cost: paid
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner run:
     when: execute the ready tasks of a spec
     outputs: commits, task branches, PRs, state DB
@@ -759,7 +761,7 @@ tools:
     cost: paid
     authority: agent
     status: active
-    verified: false
+    verified: true
     notes: run make preflight first
   spec-runner:cli:spec-runner spec adopt:
     when: bring an unmanaged spec file under spec-runner management
@@ -768,7 +770,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner spec approve:
     when: approve a spec stage
     outputs: stage marked approved
@@ -776,7 +778,7 @@ tools:
     cost: free
     authority: human
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner spec check:
     when: refresh cached validation of a spec stage
     outputs: validation cache
@@ -784,7 +786,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner spec reject:
     when: reopen a spec stage as draft
     outputs: stage marked draft
@@ -792,7 +794,7 @@ tools:
     cost: free
     authority: human
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner spec status:
     when: per-stage status of a spec
     outputs: status on stdout
@@ -800,7 +802,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner status:
     when: execution status of tasks
     outputs: status on stdout
@@ -808,7 +810,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner stop:
     when: stop a running executor gracefully
     outputs: executor stops after the current task
@@ -816,7 +818,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner sync:
     when: after a merge - pull base, prune merged run/task branches, check state
     outputs: updated base, deleted merged branches
@@ -824,7 +826,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner task block:
     when: mark a task blocked
     outputs: tasks.md updated
@@ -832,7 +834,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner task check:
     when: tick a checklist item of a task
     outputs: tasks.md updated
@@ -840,7 +842,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner task done:
     when: mark a task complete
     outputs: tasks.md updated
@@ -848,7 +850,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner task export-gh:
     when: export tasks to GitHub issues
     outputs: issues created
@@ -856,7 +858,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner task graph:
     when: task dependency graph
     outputs: graph on stdout
@@ -864,7 +866,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner task list:
     when: list tasks
     outputs: list on stdout
@@ -872,7 +874,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner task next:
     when: which tasks are ready next
     outputs: list on stdout
@@ -880,7 +882,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner task show:
     when: details of one task
     outputs: task on stdout
@@ -888,7 +890,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner task start:
     when: mark a task started
     outputs: tasks.md updated
@@ -896,7 +898,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner task stats:
     when: task statistics
     outputs: stats on stdout
@@ -904,7 +906,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner task sync-from-gh:
     when: pull GitHub issue state into tasks.md
     outputs: tasks.md updated
@@ -912,7 +914,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner task sync-to-gh:
     when: push task state to GitHub issues
     outputs: issues updated
@@ -920,7 +922,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner tdd abandon:
     when: a confirmed red was wrong; start the TDD cycle again (the commit stays)
     outputs: checkpoint abandoned
@@ -928,7 +930,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner tdd checkpoints:
     when: list active TDD checkpoint ids
     outputs: list on stdout
@@ -936,7 +938,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner tdd complete:
     when: a task finished by hand after the TDD gate refused - prove it, close it, unlock
     outputs: task closed, files unlocked
@@ -944,7 +946,7 @@ tools:
     cost: free
     authority: human
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner tdd control:
     when: run a waived task's negative control now
     outputs: gate verdict on stdout
@@ -952,7 +954,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner tdd reanchor:
     when: carry a confirmed red to its rebased copy
     outputs: checkpoint re-anchored
@@ -960,7 +962,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner tdd release:
     when: a task is done - unlock the files its red froze
     outputs: locks released
@@ -968,7 +970,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner tdd repair:
     when: an edit to a locked file is legitimate - open a new lineage from a commit
     outputs: new checkpoint lineage
@@ -976,7 +978,7 @@ tools:
     cost: free
     authority: human
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner tdd resume:
     when: green is established - reinstate the task's confirmed red and its claims
     outputs: checkpoint reinstated
@@ -984,7 +986,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner tdd status:
     when: TDD checkpoints, claims and remedies
     outputs: status on stdout
@@ -992,7 +994,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner tui:
     when: watch spec-runner in a read-only dashboard
     outputs: terminal UI
@@ -1000,7 +1002,7 @@ tools:
     cost: free
     authority: human
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner validate:
     when: validate tasks and config before a run
     outputs: errors on stdout
@@ -1008,7 +1010,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner verify:
     when: check post-execution compliance (--criteria for the bundle oracle)
     outputs: verdict on stdout
@@ -1016,7 +1018,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:cli:spec-runner watch:
     when: keep executing tasks as they become ready
     outputs: as spec-runner run, continuously
@@ -1024,7 +1026,7 @@ tools:
     cost: paid
     authority: human
     status: active
-    verified: false
+    verified: true
     notes: unbounded spend; start only on the owner's go
   spec-runner:cli:spec-runner-init:
     when: install spec-runner's Claude Code skills into a project
@@ -1033,7 +1035,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   spec-runner:skill:spec-generator-skill:
     when: write requirements, design and tasks specs for spec-runner
     outputs: spec files
@@ -1041,7 +1043,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
 
   # ── steward ───────────────────────────────────────────────────────────
   steward:cli:gate-check:
@@ -1051,7 +1053,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   steward:cli:review-eval compare:
     when: compare two review-eval runs on shared variants and cases
     outputs: comparison on stdout
@@ -1059,7 +1061,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   steward:cli:review-eval corpus candidates:
     when: draft a corpus case from ai-prosto review history of a PR
     outputs: draft case file
@@ -1067,7 +1069,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   steward:cli:review-eval corpus materialize:
     when: before a paid review-eval run - make sure every case's commits are in the bare cache
     outputs: bare git cache filled
@@ -1075,7 +1077,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   steward:cli:review-eval corpus validate:
     when: validate the corpus schema, ids and registry
     outputs: violations; exit 2 on error
@@ -1083,7 +1085,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   steward:cli:review-eval metrics:
     when: recompute metrics and report from collected artifacts
     outputs: metrics.json, report.md
@@ -1091,7 +1093,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   steward:cli:review-eval run:
     when: run the review kit over the corpus and score it (usually via make df-eval)
     outputs: run directory with verdicts and metrics
@@ -1099,7 +1101,7 @@ tools:
     cost: paid
     authority: human
     status: active
-    verified: false
+    verified: true
   steward:cli:steward adoption-scan:
     when: before importing an external tool - pre-adoption scan
     outputs: scan report
@@ -1107,7 +1109,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   steward:cli:steward approval-facts:
     when: materialise the approval-facts/v3 release-gate file
     outputs: approval-facts file written atomically
@@ -1115,7 +1117,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   steward:cli:steward charter-check:
     when: check charter schema 2 and workstream-code uniqueness
     outputs: violations on stdout
@@ -1123,7 +1125,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   steward:cli:steward proposal-intake:
     when: admission check for an approved ProductProposal
     outputs: verdict on stdout
@@ -1131,7 +1133,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   steward:cli:steward risk-classify:
     when: classify a change or a declared scope into a risk tier
     outputs: tier on stdout
@@ -1139,7 +1141,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   steward:cli:steward verdicts-verify:
     when: verify the hash chain of a gate_verdicts.jsonl ledger
     outputs: verdict on stdout
@@ -1147,7 +1149,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   steward:cli:steward waivers-check:
     when: validate waiver files, flag stale or forbidden ones
     outputs: violations on stdout
@@ -1155,7 +1157,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   steward:cli:steward-compile delegation:
     when: emit the workstream to spec-runner authoring delegation manifest
     outputs: manifest file
@@ -1163,7 +1165,7 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
   steward:cli:steward-compile project-yaml:
     when: emit the Maestro project.yaml for a bundle's decomposition
     outputs: project.yaml
@@ -1171,4 +1173,4 @@ tools:
     cost: free
     authority: agent
     status: active
-    verified: false
+    verified: true
