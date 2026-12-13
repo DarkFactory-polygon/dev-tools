@@ -112,8 +112,9 @@ def verify_export(
 
     The declared source must be a full sha reachable from `trusted_ref`, so a
     commit cannot vouch for itself. `source_name`, when given, must match the
-    `Export-Source` trailer. Returns the source sha; raises `ExportError`
-    otherwise.
+    `Export-Source` trailer. An earlier export below `commit` must have a
+    source that the new source contains, so an export cannot roll back.
+    Returns the source sha; raises `ExportError` otherwise.
     """
     trailers = read_trailers(repo, commit)
     for key in (TRAILER_SOURCE, TRAILER_COMMIT, TRAILER_EVIDENCE):
@@ -130,10 +131,30 @@ def verify_export(
     reviewed = _run(repo, "merge-base", "--is-ancestor", source_sha, trusted_ref)
     if reviewed.returncode != 0:
         raise ExportError(f"source {source_sha} is not reachable from {trusted_ref}")
+    previous = _previous_source(repo, commit)
+    if previous is not None:
+        forward = _run(repo, "merge-base", "--is-ancestor", previous, source_sha)
+        if forward.returncode != 0:
+            raise ExportError(
+                f"source {source_sha} does not include the previous export "
+                f"source {previous}: rollback or stale source"
+            )
     diff = _run(repo, "diff", "--quiet", source_sha, commit, "--", *paths)
     if diff.returncode != 0:
         raise ExportError(f"{commit} differs from source {source_sha} at {paths}")
     return source_sha
+
+
+def _previous_source(repo: Path, commit: str) -> str | None:
+    """Source sha of the latest export in the history below `commit`, if any."""
+    grep = f"--grep=^{TRAILER_COMMIT}: "
+    parents = _git(repo, "rev-parse", f"{commit}^@").split()
+    if not parents:
+        return None
+    earlier = _git(repo, "log", "-1", "--format=%H", grep, *parents, "--")
+    if not earlier:
+        return None
+    return read_trailers(repo, earlier).get(TRAILER_COMMIT)
 
 
 def read_trailers(repo: Path, commit: str) -> dict[str, str]:

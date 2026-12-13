@@ -184,6 +184,21 @@ def test_verify_rejects_an_unexpected_source_name(repo: Path) -> None:
         )
 
 
+def test_second_export_forward_is_accepted(repo: Path) -> None:
+    first = _make(repo, source="lan~1")
+    second = _make(repo, base=first)
+
+    assert eb.verify_export(repo, commit=second, trusted_ref="lan")
+
+
+def test_verify_rejects_a_rollback_to_an_older_reviewed_source(repo: Path) -> None:
+    first = _make(repo)
+    rollback = _make(repo, source="lan~2", base=first)
+
+    with pytest.raises(eb.ExportError, match="rollback or stale source"):
+        eb.verify_export(repo, commit=rollback, trusted_ref="lan")
+
+
 def test_nothing_to_export_is_an_error(repo: Path) -> None:
     with pytest.raises(eb.ExportError, match="nothing to export"):
         _make(repo, source="release")
