@@ -13,8 +13,9 @@ that say where it came from:
 `make` writes that commit (it never pushes); `verify` re-reads the trailers
 and compares content, so the provenance claim is checked, not trusted. The
 trailers are written by whoever made the commit, so `verify` also requires
-the declared source commit to be reachable from a ref the caller trusts
-(the reviewed branch fetched from the LAN forge).
+two refs the caller trusts: the reviewed branch fetched from the LAN forge
+(the source must be on it) and the current release tip (the export must sit
+directly on it, and must not roll back the export recorded below it).
 Stdlib-only, Python 3.11.
 """
 
@@ -61,6 +62,7 @@ def main(argv: list[str] | None = None) -> int:
                 repo,
                 commit=args.commit,
                 trusted_ref=args.trusted_ref,
+                release_ref=args.release_ref,
                 source_name=args.source_name,
                 paths=paths,
             )
@@ -105,17 +107,22 @@ def verify_export(
     *,
     commit: str,
     trusted_ref: str,
+    release_ref: str,
     source_name: str | None = None,
     paths: tuple[str, ...] = ALL_PATHS,
 ) -> str:
     """Check that `commit` equals a reviewed source commit at `paths`.
 
-    The declared source must be a full sha reachable from `trusted_ref`, so a
-    commit cannot vouch for itself. `source_name`, when given, must match the
-    `Export-Source` trailer. An earlier export below `commit` must have a
-    source that the new source contains, so an export cannot roll back.
-    Returns the source sha; raises `ExportError` otherwise.
+    Nothing is taken from the candidate on trust. Its only parent must be the
+    tip of `release_ref`; the declared source must be a full sha reachable
+    from `trusted_ref`; the latest export recorded under `release_ref` must
+    have a source the new source contains (no rollback). `source_name`, when
+    given, must match the `Export-Source` trailer. Returns the source sha;
+    raises `ExportError` otherwise.
     """
+    release_tip = _git(repo, "rev-parse", "--verify", f"{release_ref}^{{commit}}")
+    if _git(repo, "rev-parse", f"{commit}^@").split() != [release_tip]:
+        raise ExportError(f"{commit} is not a single commit on top of {release_ref}")
     trailers = read_trailers(repo, commit)
     for key in (TRAILER_SOURCE, TRAILER_COMMIT, TRAILER_EVIDENCE):
         if not trailers.get(key):
@@ -131,7 +138,7 @@ def verify_export(
     reviewed = _run(repo, "merge-base", "--is-ancestor", source_sha, trusted_ref)
     if reviewed.returncode != 0:
         raise ExportError(f"source {source_sha} is not reachable from {trusted_ref}")
-    previous = _previous_source(repo, commit)
+    previous = _previous_source(repo, release_tip, trusted_ref)
     if previous is not None:
         forward = _run(repo, "merge-base", "--is-ancestor", previous, source_sha)
         if forward.returncode != 0:
@@ -145,16 +152,28 @@ def verify_export(
     return source_sha
 
 
-def _previous_source(repo: Path, commit: str) -> str | None:
-    """Source sha of the latest export in the history below `commit`, if any."""
-    grep = f"--grep=^{TRAILER_COMMIT}: "
-    parents = _git(repo, "rev-parse", f"{commit}^@").split()
-    if not parents:
-        return None
-    earlier = _git(repo, "log", "-1", "--format=%H", grep, *parents, "--")
-    if not earlier:
-        return None
-    return read_trailers(repo, earlier).get(TRAILER_COMMIT)
+def _previous_source(repo: Path, release_tip: str, trusted_ref: str) -> str | None:
+    """Source sha of the latest export recorded under the trusted release tip.
+
+    Walks the release history in topological order and reads real trailers
+    only. A malformed or unreviewed record fails closed.
+    """
+    fmt = f"--format=%H %(trailers:key={TRAILER_COMMIT},valueonly,separator=%x2C)"
+    log = _git(repo, "log", "--topo-order", fmt, release_tip, "--")
+    for line in log.splitlines():
+        earlier, _, value = line.partition(" ")
+        if not value:
+            continue
+        if not FULL_SHA.fullmatch(value):
+            raise ExportError(f"{earlier}: malformed {TRAILER_COMMIT} in release")
+        known = _run(repo, "merge-base", "--is-ancestor", value, trusted_ref)
+        if known.returncode != 0:
+            raise ExportError(
+                f"{earlier}: previous export source {value} is not reachable "
+                f"from {trusted_ref}"
+            )
+        return value
+    return None
 
 
 def read_trailers(repo: Path, commit: str) -> dict[str, str]:
@@ -227,6 +246,9 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     verify.add_argument("--commit", required=True, help="export commit to check")
     verify.add_argument(
         "--trusted-ref", required=True, help="reviewed LAN ref the source must be on"
+    )
+    verify.add_argument(
+        "--release-ref", required=True, help="trusted current release branch tip"
     )
     verify.add_argument("--source-name", help="expected forge project path")
     for command in (make, verify):
