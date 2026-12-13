@@ -118,7 +118,7 @@ def test_verify_rejects_content_that_differs_from_the_source(repo: Path) -> None
     tree = _git(repo, "rev-parse", f"{edited}^{{tree}}")
     tampered = _git(repo, "commit-tree", tree, "-p", "release", "-m", message)
 
-    with pytest.raises(eb.ExportError, match="differs from source"):
+    with pytest.raises(eb.ExportError, match="is not exactly release with"):
         eb.verify_export(
             repo, commit=tampered, trusted_ref="lan", release_ref="release"
         )
@@ -247,6 +247,36 @@ def test_malformed_previous_export_record_fails_closed(repo: Path) -> None:
 
     with pytest.raises(eb.ExportError, match="malformed Export-Source-Commit"):
         eb.verify_export(repo, commit=export, trusted_ref="lan", release_ref="release")
+
+
+def test_verify_rejects_extra_content_outside_the_exported_paths(repo: Path) -> None:
+    """A path-scoped export must not carry unreviewed files elsewhere."""
+    message = _git(repo, "show", "-s", "--format=%B", _make(repo, paths=("src",)))
+    _git(repo, "switch", "-q", "-c", "smuggle", _make(repo, paths=("src",)))
+    extra = _commit(repo, {"backdoor.py": "x = 1\n"}, "extra")
+    tree = _git(repo, "rev-parse", f"{extra}^{{tree}}")
+    forged = _git(repo, "commit-tree", tree, "-p", "release", "-m", message)
+
+    with pytest.raises(eb.ExportError, match="is not exactly release with"):
+        eb.verify_export(
+            repo,
+            commit=forged,
+            trusted_ref="lan",
+            release_ref="release",
+            paths=("src",),
+        )
+
+
+def test_verify_rejects_a_case_variant_of_a_repeated_trailer(repo: Path) -> None:
+    sha = _git(repo, "rev-parse", "lan")
+    trailers = (
+        f"Export-Source: a\nExport-Source-Commit: {sha}\n"
+        f"export-source-commit: {'0' * 40}\nExport-Evidence: b\n"
+    )
+    forged = _forge(repo, "lan", "release", trailers)
+
+    with pytest.raises(eb.ExportError, match="is repeated"):
+        eb.verify_export(repo, commit=forged, trusted_ref="lan", release_ref="release")
 
 
 def test_nothing_to_export_is_an_error(repo: Path) -> None:

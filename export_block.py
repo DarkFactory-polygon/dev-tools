@@ -33,6 +33,9 @@ TRAILER_SOURCE = "Export-Source"
 TRAILER_COMMIT = "Export-Source-Commit"
 TRAILER_EVIDENCE = "Export-Evidence"
 ALL_PATHS = (".",)
+_CANONICAL_KEYS = {
+    key.casefold(): key for key in (TRAILER_SOURCE, TRAILER_COMMIT, TRAILER_EVIDENCE)
+}
 FULL_SHA = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
 
 
@@ -116,9 +119,11 @@ def verify_export(
     Nothing is taken from the candidate on trust. Its only parent must be the
     tip of `release_ref`; the declared source must be a full sha reachable
     from `trusted_ref`; the latest export recorded under `release_ref` must
-    have a source the new source contains (no rollback). `source_name`, when
-    given, must match the `Export-Source` trailer. Returns the source sha;
-    raises `ExportError` otherwise.
+    have a source the new source contains (no rollback); its tree must be
+    exactly the release tip with `paths` taken from the source, so nothing
+    rides along outside the exported paths. `source_name`, when given, must
+    match the `Export-Source` trailer. Returns the source sha; raises
+    `ExportError` otherwise.
     """
     release_tip = _git(repo, "rev-parse", "--verify", f"{release_ref}^{{commit}}")
     if _git(repo, "rev-parse", f"{commit}^@").split() != [release_tip]:
@@ -146,9 +151,12 @@ def verify_export(
                 f"source {source_sha} does not include the previous export "
                 f"source {previous}: rollback or stale source"
             )
-    diff = _run(repo, "diff", "--quiet", source_sha, commit, "--", *paths)
-    if diff.returncode != 0:
-        raise ExportError(f"{commit} differs from source {source_sha} at {paths}")
+    expected = _export_tree(repo, release_tip, source_sha, paths)
+    if _git(repo, "rev-parse", f"{commit}^{{tree}}") != expected:
+        raise ExportError(
+            f"{commit} is not exactly {release_ref} with {paths} taken from "
+            f"source {source_sha}"
+        )
     return source_sha
 
 
@@ -177,16 +185,23 @@ def _previous_source(repo: Path, release_tip: str, trusted_ref: str) -> str | No
 
 
 def read_trailers(repo: Path, commit: str) -> dict[str, str]:
-    """Return the trailers of `commit`; a repeated key is an error."""
+    """Return the trailers of `commit`; a repeated key is an error.
+
+    Git matches trailer keys case-insensitively, so keys are compared
+    casefolded and the export keys are returned in their canonical spelling.
+    """
     out = _git(repo, "show", "-s", "--format=%(trailers:only,unfold)", commit, "--")
     trailers: dict[str, str] = {}
+    seen: set[str] = set()
     for line in out.splitlines():
         key, sep, value = line.partition(":")
         if not sep:
             continue
-        if key.strip() in trailers:
+        folded = key.strip().casefold()
+        if folded in seen:
             raise ExportError(f"{commit}: trailer {key.strip()} is repeated")
-        trailers[key.strip()] = value.strip()
+        seen.add(folded)
+        trailers[_CANONICAL_KEYS.get(folded, key.strip())] = value.strip()
     return trailers
 
 
