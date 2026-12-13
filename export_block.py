@@ -11,7 +11,10 @@ that say where it came from:
     Export-Evidence: <build or review reference>
 
 `make` writes that commit (it never pushes); `verify` re-reads the trailers
-and compares content, so the provenance claim is checked, not trusted.
+and compares content, so the provenance claim is checked, not trusted. The
+trailers are written by whoever made the commit, so `verify` also requires
+the declared source commit to be reachable from a ref the caller trusts
+(the reviewed branch fetched from the LAN forge).
 Stdlib-only, Python 3.11.
 """
 
@@ -19,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -28,6 +32,7 @@ TRAILER_SOURCE = "Export-Source"
 TRAILER_COMMIT = "Export-Source-Commit"
 TRAILER_EVIDENCE = "Export-Evidence"
 ALL_PATHS = (".",)
+FULL_SHA = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
 
 
 class ExportError(Exception):
@@ -52,7 +57,13 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(sha)
         else:
-            source = verify_export(repo, commit=args.commit, paths=paths)
+            source = verify_export(
+                repo,
+                commit=args.commit,
+                trusted_ref=args.trusted_ref,
+                source_name=args.source_name,
+                paths=paths,
+            )
             print(f"ok: {args.commit} matches {source}")
     except ExportError as err:
         print(f"export_block: {err}", file=sys.stderr)
@@ -90,21 +101,35 @@ def make_export(
 
 
 def verify_export(
-    repo: Path, *, commit: str, paths: tuple[str, ...] = ALL_PATHS
+    repo: Path,
+    *,
+    commit: str,
+    trusted_ref: str,
+    source_name: str | None = None,
+    paths: tuple[str, ...] = ALL_PATHS,
 ) -> str:
-    """Check that `commit` equals its declared source at `paths`.
+    """Check that `commit` equals a reviewed source commit at `paths`.
 
-    Returns the source sha. Raises `ExportError` when a trailer is missing,
-    the source commit is not available locally, or the content differs.
+    The declared source must be a full sha reachable from `trusted_ref`, so a
+    commit cannot vouch for itself. `source_name`, when given, must match the
+    `Export-Source` trailer. Returns the source sha; raises `ExportError`
+    otherwise.
     """
     trailers = read_trailers(repo, commit)
     for key in (TRAILER_SOURCE, TRAILER_COMMIT, TRAILER_EVIDENCE):
         if not trailers.get(key):
             raise ExportError(f"{commit}: trailer {key} is missing")
+    if source_name is not None and trailers[TRAILER_SOURCE] != source_name:
+        raise ExportError(f"{commit}: {TRAILER_SOURCE} is not {source_name}")
     source_sha = trailers[TRAILER_COMMIT]
+    if not FULL_SHA.fullmatch(source_sha):
+        raise ExportError(f"{commit}: {TRAILER_COMMIT} is not a full sha")
     present = _run(repo, "cat-file", "-e", f"{source_sha}^{{commit}}")
     if present.returncode != 0:
         raise ExportError(f"source commit {source_sha} is not in this repository")
+    reviewed = _run(repo, "merge-base", "--is-ancestor", source_sha, trusted_ref)
+    if reviewed.returncode != 0:
+        raise ExportError(f"source {source_sha} is not reachable from {trusted_ref}")
     diff = _run(repo, "diff", "--quiet", source_sha, commit, "--", *paths)
     if diff.returncode != 0:
         raise ExportError(f"{commit} differs from source {source_sha} at {paths}")
@@ -112,10 +137,17 @@ def verify_export(
 
 
 def read_trailers(repo: Path, commit: str) -> dict[str, str]:
-    """Return the trailers of `commit` as a mapping."""
+    """Return the trailers of `commit`; a repeated key is an error."""
     out = _git(repo, "show", "-s", "--format=%(trailers:only,unfold)", commit, "--")
-    pairs = (line.split(":", 1) for line in out.splitlines() if ":" in line)
-    return {key.strip(): value.strip() for key, value in pairs}
+    trailers: dict[str, str] = {}
+    for line in out.splitlines():
+        key, sep, value = line.partition(":")
+        if not sep:
+            continue
+        if key.strip() in trailers:
+            raise ExportError(f"{commit}: trailer {key.strip()} is repeated")
+        trailers[key.strip()] = value.strip()
+    return trailers
 
 
 def _export_tree(
@@ -172,6 +204,10 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     make.add_argument("--subject", required=True, help="commit subject line")
     verify = sub.add_parser("verify", help="check an export commit")
     verify.add_argument("--commit", required=True, help="export commit to check")
+    verify.add_argument(
+        "--trusted-ref", required=True, help="reviewed LAN ref the source must be on"
+    )
+    verify.add_argument("--source-name", help="expected forge project path")
     for command in (make, verify):
         command.add_argument(
             "--path", action="append", default=[], help="exported path (repeatable)"

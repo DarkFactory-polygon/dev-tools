@@ -76,7 +76,9 @@ def test_full_export_is_one_commit_equal_to_source(repo: Path) -> None:
     assert _git(repo, "rev-parse", f"{export}^{{tree}}") == _git(
         repo, "rev-parse", "lan^{tree}"
     )
-    assert eb.verify_export(repo, commit=export) == _git(repo, "rev-parse", "lan")
+    assert eb.verify_export(repo, commit=export, trusted_ref="lan") == _git(
+        repo, "rev-parse", "lan"
+    )
 
 
 def test_trailers_name_source_commit_and_evidence(repo: Path) -> None:
@@ -94,7 +96,7 @@ def test_path_export_leaves_other_paths_at_base(repo: Path) -> None:
 
     names = _git(repo, "ls-tree", "-r", "--name-only", export).splitlines()
     assert names == ["a.txt", "src/x.py", "src/y.py"]
-    assert eb.verify_export(repo, commit=export, paths=("src",))
+    assert eb.verify_export(repo, commit=export, trusted_ref="lan", paths=("src",))
 
 
 def test_path_export_carries_deletions_inside_the_path(repo: Path) -> None:
@@ -114,12 +116,12 @@ def test_verify_rejects_a_commit_edited_after_export(repo: Path) -> None:
     tampered = _commit(repo, {"src/y.py": "y = 666\n"}, message)
 
     with pytest.raises(eb.ExportError, match="differs from source"):
-        eb.verify_export(repo, commit=tampered)
+        eb.verify_export(repo, commit=tampered, trusted_ref="lan")
 
 
 def test_verify_rejects_a_commit_without_trailers(repo: Path) -> None:
     with pytest.raises(eb.ExportError, match="trailer Export-Source is missing"):
-        eb.verify_export(repo, commit="lan")
+        eb.verify_export(repo, commit="lan", trusted_ref="lan")
 
 
 def test_verify_rejects_an_unknown_source_commit(repo: Path) -> None:
@@ -130,7 +132,56 @@ def test_verify_rejects_an_unknown_source_commit(repo: Path) -> None:
     forged = _git(repo, "commit-tree", tree, "-p", "release", "-m", message)
 
     with pytest.raises(eb.ExportError, match="is not in this repository"):
-        eb.verify_export(repo, commit=forged)
+        eb.verify_export(repo, commit=forged, trusted_ref="lan")
+
+
+def _forge(repo: Path, tree_of: str, parent: str, trailers: str) -> str:
+    tree = _git(repo, "rev-parse", f"{tree_of}^{{tree}}")
+    return _git(repo, "commit-tree", tree, "-p", parent, "-m", f"x\n\n{trailers}")
+
+
+def test_verify_rejects_a_source_outside_the_trusted_ref(repo: Path) -> None:
+    """A commit must not vouch for itself: the source has to be reviewed."""
+    _git(repo, "switch", "-q", "-c", "rogue", "release")
+    rogue = _commit(repo, {"src/evil.py": "evil = 1\n"}, "unreviewed")
+    trailers = (
+        f"Export-Source: Org/project\nExport-Source-Commit: {rogue}\n"
+        "Export-Evidence: build #6\n"
+    )
+    forged = _forge(repo, rogue, "release", trailers)
+
+    with pytest.raises(eb.ExportError, match="is not reachable from lan"):
+        eb.verify_export(repo, commit=forged, trusted_ref="lan")
+
+
+def test_verify_rejects_an_abbreviated_source_sha(repo: Path) -> None:
+    short = _git(repo, "rev-parse", "--short", "lan")
+    trailers = f"Export-Source: a\nExport-Source-Commit: {short}\nExport-Evidence: b\n"
+    forged = _forge(repo, "lan", "release", trailers)
+
+    with pytest.raises(eb.ExportError, match="is not a full sha"):
+        eb.verify_export(repo, commit=forged, trusted_ref="lan")
+
+
+def test_verify_rejects_a_repeated_trailer(repo: Path) -> None:
+    sha = _git(repo, "rev-parse", "lan")
+    trailers = (
+        f"Export-Source: a\nExport-Source-Commit: {sha}\n"
+        f"Export-Source-Commit: {sha}\nExport-Evidence: b\n"
+    )
+    forged = _forge(repo, "lan", "release", trailers)
+
+    with pytest.raises(eb.ExportError, match="Export-Source-Commit is repeated"):
+        eb.verify_export(repo, commit=forged, trusted_ref="lan")
+
+
+def test_verify_rejects_an_unexpected_source_name(repo: Path) -> None:
+    export = _make(repo)
+
+    with pytest.raises(eb.ExportError, match="Export-Source is not Other/project"):
+        eb.verify_export(
+            repo, commit=export, trusted_ref="lan", source_name="Other/project"
+        )
 
 
 def test_nothing_to_export_is_an_error(repo: Path) -> None:
@@ -144,5 +195,6 @@ def test_cli_make_then_verify(repo: Path, capsys: pytest.CaptureFixture[str]) ->
     assert eb.main([*make, "--subject", "feat: block"]) == 0
     export = capsys.readouterr().out.strip()
 
-    assert eb.main(["--repo", str(repo), "verify", "--commit", export]) == 0
-    assert eb.main(["--repo", str(repo), "verify", "--commit", "lan"]) == 1
+    verify = ["--repo", str(repo), "verify", "--trusted-ref", "lan", "--commit"]
+    assert eb.main([*verify, export]) == 0
+    assert eb.main([*verify, "lan"]) == 1
