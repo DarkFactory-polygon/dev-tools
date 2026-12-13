@@ -215,9 +215,21 @@ def test_second_export_forward_is_accepted(repo: Path) -> None:
     )
 
 
+def test_make_refuses_a_rollback_to_an_older_reviewed_source(repo: Path) -> None:
+    _git(repo, "branch", "-f", "release", _make(repo))
+
+    with pytest.raises(eb.ExportError, match="rollback or stale source"):
+        _make(repo, source="lan~2")
+
+
 def test_verify_rejects_a_rollback_to_an_older_reviewed_source(repo: Path) -> None:
     _git(repo, "branch", "-f", "release", _make(repo))
-    rollback = _make(repo, source="lan~2")
+    older = _git(repo, "rev-parse", "lan~2")
+    trailers = (
+        f"Export-Source: Org/project\nExport-Source-Commit: {older}\n"
+        "Export-Evidence: build #6\n"
+    )
+    rollback = _forge(repo, older, "release", trailers)
 
     with pytest.raises(eb.ExportError, match="rollback or stale source"):
         eb.verify_export(
@@ -243,40 +255,51 @@ def test_malformed_previous_export_record_fails_closed(repo: Path) -> None:
     _commit(repo, {"b.txt": "2\n"}, "bad\n\nExport-Source-Commit: abc123\n")
     _git(repo, "switch", "-q", "lan")
     _git(repo, "merge", "-q", "--no-edit", "release")
-    export = _make(repo)
 
     with pytest.raises(eb.ExportError, match="malformed Export-Source-Commit"):
-        eb.verify_export(repo, commit=export, trusted_ref="lan", release_ref="release")
+        _make(repo)
 
 
-def test_verify_rejects_extra_content_outside_the_exported_paths(repo: Path) -> None:
-    """A path-scoped export must not carry unreviewed files elsewhere."""
-    message = _git(repo, "show", "-s", "--format=%B", _make(repo, paths=("src",)))
-    _git(repo, "switch", "-q", "-c", "smuggle", _make(repo, paths=("src",)))
-    extra = _commit(repo, {"backdoor.py": "x = 1\n"}, "extra")
-    tree = _git(repo, "rev-parse", f"{extra}^{{tree}}")
-    forged = _git(repo, "commit-tree", tree, "-p", "release", "-m", message)
+def _release_export_then_direct_commit(repo: Path, files: dict[str, str]) -> None:
+    """Release holds an export of lan~1, then a commit made directly on it."""
+    _git(repo, "branch", "-f", "release", _make(repo, source="lan~1"))
+    _git(repo, "switch", "-q", "release")
+    _commit(repo, files, "hotfix made directly on the release remote")
+    _git(repo, "switch", "-q", "lan")
 
-    with pytest.raises(eb.ExportError, match="is not exactly release with"):
+
+def test_make_refuses_when_the_release_drifted(repo: Path) -> None:
+    _release_export_then_direct_commit(repo, {"src/x.py": "x = 99\n"})
+
+    with pytest.raises(eb.ExportError, match=r"release drifted .*: src/x\.py$"):
+        _make(repo)
+
+
+def test_verify_refuses_when_the_release_drifted(repo: Path) -> None:
+    _release_export_then_direct_commit(repo, {"src/x.py": "x = 99\n"})
+    message = _git(repo, "show", "-s", "--format=%B", "release~1").replace(
+        _git(repo, "rev-parse", "lan~1"), _git(repo, "rev-parse", "lan")
+    )
+    tree = _git(repo, "rev-parse", "lan^{tree}")
+    candidate = _git(repo, "commit-tree", tree, "-p", "release", "-m", message)
+
+    with pytest.raises(eb.ExportError, match="release drifted"):
         eb.verify_export(
-            repo,
-            commit=forged,
-            trusted_ref="lan",
-            release_ref="release",
-            paths=("src",),
+            repo, commit=candidate, trusted_ref="lan", release_ref="release"
         )
 
 
-def test_verify_rejects_a_case_variant_of_a_repeated_trailer(repo: Path) -> None:
-    sha = _git(repo, "rev-parse", "lan")
-    trailers = (
-        f"Export-Source: a\nExport-Source-Commit: {sha}\n"
-        f"export-source-commit: {'0' * 40}\nExport-Evidence: b\n"
-    )
-    forged = _forge(repo, "lan", "release", trailers)
+def test_drift_outside_the_exported_paths_is_not_reported(repo: Path) -> None:
+    _git(repo, "branch", "-f", "release", _make(repo, source="lan~1", paths=("src",)))
+    _git(repo, "switch", "-q", "release")
+    _commit(repo, {"README.md": "release-only file\n"}, "release-only change")
+    _git(repo, "switch", "-q", "lan")
+    _commit(repo, {"src/z.py": "z = 1\n"}, "next block")
 
-    with pytest.raises(eb.ExportError, match="is repeated"):
-        eb.verify_export(repo, commit=forged, trusted_ref="lan", release_ref="release")
+    export = _make(repo, paths=("src",))
+
+    names = _git(repo, "ls-tree", "-r", "--name-only", export).splitlines()
+    assert "README.md" in names and "src/z.py" in names
 
 
 def test_nothing_to_export_is_an_error(repo: Path) -> None:

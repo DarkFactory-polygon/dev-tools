@@ -16,6 +16,10 @@ trailers are written by whoever made the commit, so `verify` also requires
 two refs the caller trusts: the reviewed branch fetched from the LAN forge
 (the source must be on it) and the current release tip (the export must sit
 directly on it, and must not roll back the export recorded below it).
+
+The release receives content only through exports: both commands refuse to
+go on when the release tip no longer equals the previous export's source at
+the exported paths, because the next export would silently erase that change.
 Stdlib-only, Python 3.11.
 """
 
@@ -93,6 +97,7 @@ def make_export(
     """
     source_sha = _git(repo, "rev-parse", "--verify", f"{source}^{{commit}}")
     base_sha = _git(repo, "rev-parse", "--verify", f"{base}^{{commit}}")
+    _check_release_state(repo, base_sha, source_sha, paths)
     tree = _export_tree(repo, base_sha, source_sha, paths)
     if tree == _git(repo, "rev-parse", f"{base_sha}^{{tree}}"):
         raise ExportError("nothing to export: base already matches the source")
@@ -119,7 +124,8 @@ def verify_export(
     Nothing is taken from the candidate on trust. Its only parent must be the
     tip of `release_ref`; the declared source must be a full sha reachable
     from `trusted_ref`; the latest export recorded under `release_ref` must
-    have a source the new source contains (no rollback); its tree must be
+    have a source the new source contains (no rollback) and the release
+    must still equal that source at `paths` (no drift); its tree must be
     exactly the release tip with `paths` taken from the source, so nothing
     rides along outside the exported paths. `source_name`, when given, must
     match the `Export-Source` trailer. Returns the source sha; raises
@@ -143,14 +149,7 @@ def verify_export(
     reviewed = _run(repo, "merge-base", "--is-ancestor", source_sha, trusted_ref)
     if reviewed.returncode != 0:
         raise ExportError(f"source {source_sha} is not reachable from {trusted_ref}")
-    previous = _previous_source(repo, release_tip, trusted_ref)
-    if previous is not None:
-        forward = _run(repo, "merge-base", "--is-ancestor", previous, source_sha)
-        if forward.returncode != 0:
-            raise ExportError(
-                f"source {source_sha} does not include the previous export "
-                f"source {previous}: rollback or stale source"
-            )
+    _check_release_state(repo, release_tip, source_sha, paths)
     expected = _export_tree(repo, release_tip, source_sha, paths)
     if _git(repo, "rev-parse", f"{commit}^{{tree}}") != expected:
         raise ExportError(
@@ -160,11 +159,45 @@ def verify_export(
     return source_sha
 
 
-def _previous_source(repo: Path, release_tip: str, trusted_ref: str) -> str | None:
+def _check_release_state(
+    repo: Path,
+    release_tip: str,
+    source_sha: str,
+    paths: tuple[str, ...],
+) -> None:
+    """Refuse a rollback and a release that drifted from its last export.
+
+    The release receives content only through exports. If its tip differs
+    from the previous export's source at `paths`, someone committed there
+    directly, and the next export would silently erase that change.
+    The path set of a repository is expected to stay the same between
+    exports. With no earlier export there is nothing to compare.
+    """
+    previous = _previous_source(repo, release_tip)
+    if previous is None:
+        return
+    forward = _run(repo, "merge-base", "--is-ancestor", previous, source_sha)
+    if forward.returncode != 0:
+        raise ExportError(
+            f"source {source_sha} does not include the previous export "
+            f"source {previous}: rollback or stale source"
+        )
+    drift = _run(repo, "diff", "--quiet", previous, release_tip, "--", *paths)
+    if drift.returncode != 0:
+        changed = _git(repo, "diff", "--name-only", previous, release_tip, "--", *paths)
+        raise ExportError(
+            f"release drifted from the previous export source {previous}: "
+            f"{', '.join(changed.splitlines())}"
+        )
+
+
+def _previous_source(repo: Path, release_tip: str) -> str | None:
     """Source sha of the latest export recorded under the trusted release tip.
 
     Walks the release history in topological order and reads real trailers
-    only. A malformed or unreviewed record fails closed.
+    only. A malformed record fails closed. The caller requires the result to
+    be an ancestor of the new source, which `verify` has tied to the trusted
+    reviewed ref.
     """
     fmt = f"--format=%H %(trailers:key={TRAILER_COMMIT},valueonly,separator=%x2C)"
     log = _git(repo, "log", "--topo-order", fmt, release_tip, "--")
@@ -174,12 +207,6 @@ def _previous_source(repo: Path, release_tip: str, trusted_ref: str) -> str | No
             continue
         if not FULL_SHA.fullmatch(value):
             raise ExportError(f"{earlier}: malformed {TRAILER_COMMIT} in release")
-        known = _run(repo, "merge-base", "--is-ancestor", value, trusted_ref)
-        if known.returncode != 0:
-            raise ExportError(
-                f"{earlier}: previous export source {value} is not reachable "
-                f"from {trusted_ref}"
-            )
         return value
     return None
 
