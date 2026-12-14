@@ -163,7 +163,7 @@ its token inherits the account; agent tokens are never administrator tokens.
 - Live acceptance on `discovery`, by the owner's command, recorded in
   `docs/evidence/`.
 
-## 9. Decisions and open questions
+## 9. Decisions
 
 Decided by the owner on 2026-12-14:
 
@@ -171,16 +171,25 @@ Decided by the owner on 2026-12-14:
   requests there were authored by one agent account, reviewed by another and
   merged by the owner, and exported to GitHub as one commit).
 - Token and expected login live in one per-agent env file (§7).
+- **Who may publish verdicts:** any agent account the operator selects. The
+  harness enforces only "the reviewer is not the submitter". "Reviewer from
+  another vendor than the author" is a rule of assignment, not of the harness.
+- **The human as required reviewer:** only for critical pull requests, those
+  that change architecture or contracts. Everything else is to pass on an
+  agent review and a green build once agent review runs automatically.
 
-Open:
+What the last decision needs, outside this adapter:
 
-1. Which agent accounts may publish verdicts through the harness. Proposed:
-   any agent account whose env file the operator selects; the harness enforces
-   only "reviewer is not the submitter", and "reviewer from another vendor"
-   stays a rule of assignment.
-2. Whether the human stays a required reviewer once agent review is automatic,
-   or the branch rule requires an agent review and restricts who may merge.
-   Not needed for this adapter; needed before the doorbell runs it unattended.
+- A written list of critical paths per repository (contracts, schemas, build
+  and CI definitions, authority-root paths, design specs). It does not exist
+  yet; the owner approves it.
+- A forge rule that requires the human only when those paths change, and an
+  agent review otherwise. OneDev's branch protection is expected to allow a
+  reviewer requirement per path; this is not verified on 17.2.11.
+- A rule for who may merge. Agents hold Code Writer; if nothing restricts
+  merging, an agent could merge a non-critical pull request after another
+  agent's approval. Whether that is wanted is the owner's call; until it is
+  decided, the current rule (the human approves every pull request) stays.
 
 ## 10. Owner's idea: a command-line review loop (2026-12-14)
 
