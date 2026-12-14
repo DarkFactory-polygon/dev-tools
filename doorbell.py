@@ -29,11 +29,11 @@ this file holds no tracker credentials and reads none.
 
 Usage:
 
-    doorbell.py tick --root .. --reviewer ai-prosto
-    doorbell.py tick --root .. --reviewer ai-prosto \\
+    doorbell.py tick --root .. --reviewer <agent-login>
+    doorbell.py tick --root .. --reviewer <agent-login> \\
         --tracker-cmd ~/.config/huly/huly-mcp.sh --project DFY \\
         --author-assignee codex@openai.com
-    doorbell.py tick --root .. --reviewer ai-prosto --dry-run
+    doorbell.py tick --root .. --reviewer <agent-login> --dry-run
 
 Stop switch: if the file given by `--stop-file` exists, a tick does nothing.
 """
