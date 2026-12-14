@@ -142,8 +142,8 @@ exactly a wrong token in the right file.
 
 Limit: an administrator token passes the comment check under any `userId`.
 An agent token must not be an administrator; the read-back catches the
-mismatch after the fact, not before. Named in the verdict header? No — it is a
-deployment rule, stated in the README section that step 2 adds.
+mismatch after the fact, not before. This is a deployment rule; step 2 states
+it in the README.
 
 Alternative rejected: regular user accounts instead of service accounts. The
 owner found no difference except e-mail and password login, and nothing
