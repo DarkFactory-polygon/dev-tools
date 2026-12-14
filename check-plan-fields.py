@@ -66,6 +66,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from plan_issue_refs import ISSUE_REF_RE, issue_ref_from_diagnostic
+
 try:
     from plan_fields import (
         REPO_OWNER_EXTERNAL,
@@ -153,7 +155,6 @@ _MALFORMED_BLOCKER_CODES = {
 # digits names an inbox ISSUE in the target repo, not a TODO slug. Its state
 # lives on GitHub, so it is resolved here (the package's legacy graph only
 # text-matches slugs and must not see these refs).
-_ISSUE_REF_RE = re.compile(r"^([a-z0-9][a-z0-9._-]*)#([0-9]+)$", re.IGNORECASE)
 _GITHUB_URL_RE = re.compile(r"github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/*$")
 # The transitional legacy form `<repo>#<slug>` — same shape the package
 # matches; the all-digits fragment is carved out first as the issue form.
@@ -192,7 +193,7 @@ def collect_issue_refs(inputs: list[RepoInput], index: ManifestIndex) -> list[Is
             if item.checked:
                 continue
             for raw in item.values("blocked_by"):
-                m = _ISSUE_REF_RE.match(raw)
+                m = ISSUE_REF_RE.match(raw)
                 if m is None:
                     continue
                 refs.append(
@@ -224,7 +225,7 @@ def issue_ref_exclusions(inputs: list[RepoInput]) -> set[tuple[str, str]]:
             continue
         for item in scrape_items(inp.todo_text):
             for raw in item.values("blocked_by"):
-                if _ISSUE_REF_RE.match(raw):
+                if ISSUE_REF_RE.match(raw):
                     out.add((inp.repo, raw))
     return out
 
@@ -258,7 +259,7 @@ def check_id_source_legacy_stale(
             if item.checked or not item.item_id:
                 continue
             for raw in item.values("blocked_by"):
-                if _ISSUE_REF_RE.match(raw):
+                if ISSUE_REF_RE.match(raw):
                     continue  # the issue form is check_issue_blockers' job
                 m = _LEGACY_SLUG_RE.match(raw)
                 if m is None:
@@ -612,9 +613,7 @@ def resolve_graph(
     edges = snapshot["edges"]
     if edges:
         report.notes.append(f"canonical: {len(edges)} resolved cross-repo @id edge(s)")
-    excluded_by_repo: dict[str, set[str]] = {}
-    for srepo, raw in extra_exclude or set():
-        excluded_by_repo.setdefault(srepo, set()).add(raw)
+    exclusions = extra_exclude or set()
     todo_by_repo = {inp.repo: inp.todo_text for inp in inputs}
     for d in canonical:
         prov = d.get("provenance") or {}
@@ -625,10 +624,8 @@ def resolve_graph(
         # state IS resolved (by check_issue_blockers). The raw ref only
         # travels in the message text; the wording is stable under our
         # pinned package (the characterization suite guards pin bumps).
-        if d["code"] == "PF-LEGACY-AMBIGUOUS" and any(
-            d["message"].startswith(f"legacy reference {raw} matches ")
-            for raw in excluded_by_repo.get(repo_key, ())
-        ):
+        raw = issue_ref_from_diagnostic(d["code"], d["message"])
+        if raw is not None and (repo_key, raw) in exclusions:
             continue
         if isinstance(repo, str) and isinstance(line, int):
             by_item.setdefault((repo, line), set()).add(d["code"])

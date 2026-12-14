@@ -1327,7 +1327,7 @@ spec-runner#334/#335/#336/#337; for neighbour repos — dispatcher#251 (lint hoo
       ADR-ECO-005 D9 from the item body, and tried to open the issue itself — it
       could not, `api.github.com` was unreachable from its sandbox.
 
-- [ ] `todo_context` shows a diagnostic that the canonical checker suppresses for the issue form @owner:github:andrei-shtanakov @id:todo-context-issue-ref-diagnostic @epic:eco.plan-fields
+- [x] `todo_context` shows a diagnostic that the canonical checker suppresses for the issue form @owner:github:andrei-shtanakov @id:todo-context-issue-ref-diagnostic @epic:eco.plan-fields
       `check-plan-fields.py` filters out refs of the form `<repo>#<digits>` before
       calling the package — the code says outright that the package's legacy graph
       matches only slugs and "must not see these refs", because such waits

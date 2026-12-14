@@ -1436,3 +1436,21 @@ def test_docs_source_errors_when_git_grep_returns_nothing(monkeypatch, tmp_path)
     monkeypatch.setattr(tc, "git_grep", lambda directory, needle: (None, "boom"))
     _, source = tc.read_docs(tmp_path, {"id": "one", "body": ""})
     assert source.state == "error" and source.detail == "boom"
+
+
+@pytest.mark.parametrize(
+    ("ref", "ambiguous"), [("target#254", False), ("target#missing", True)]
+)
+def test_graph_reports_legacy_slug_diagnostic_only_for_slugs(ref, ambiguous):
+    pf = tc._require_pf()
+    snapshot = pf.parse_fleet(
+        [
+            pf.RepoInput("source", f"- [ ] Wait @id:wait @blocked_by:{ref}\n"),
+            pf.RepoInput("target", "- [ ] Work @id:work\n"),
+        ],
+        pf.ManifestIndex(frozenset({"source", "target"}), {}),
+    )
+    graph, _ = tc.read_graph(snapshot, "todo://source/wait")
+    assert ref in graph["unresolved_refs"]
+    codes = {d["code"] for d in graph["diagnostics"]}
+    assert ("PF-LEGACY-AMBIGUOUS" in codes) is ambiguous
