@@ -11,7 +11,7 @@ repository whose `origin` is the LAN forge (OneDev), from the agent's own forge
 account, with the same budget, stop rule, dedup and trust boundary as on
 GitHub.
 
-Done when a pull request of the pilot repository `discovery-toolkit` on OneDev
+Done when a pull request of `discovery` on OneDev
 gets an approve and a request-changes from an agent account through the
 standard two-step flow, a second run on the same head publishes nothing, and
 the existing `review-pr.sh` tests pass unchanged for GitHub.
@@ -69,24 +69,36 @@ where they are and read both forges the same way.
 change; the existing tests are the proof. **Step 2** adds OneDev. Two pull
 requests, both merged by the owner.
 
-## 5. OneDev facts (measured 2026-12-14, v17.2.11, pilot PR 1, read-only)
+## 5. OneDev facts (measured 2026-12-14, v17.2.11)
 
+Measured on `DarkFactory-polygon/discovery` (pull requests 1 and 2) with agent
+tokens that have "Has Owner Permissions". Such a token carries exactly its
+account's rights; a token with its own project list cannot be used here,
+because that list may only name projects the account manages.
+
+- `GET /~api/users/me` returns `id`, `name`, `fullName` of the token's account.
+- A pull request is opened with `POST /~api/pulls` (`targetProjectId`,
+  `sourceProjectId`, `targetBranch`, `sourceBranch`, `title`, `description`,
+  `mergeStrategy`, `reviewerIds`); the submitter is the token's account.
+- An update is `{id, headCommitHash, date, requestId}`. Approve and
+  request-for-changes are posted against an update id, so the forge binds a
+  verdict to a head.
 - A review record is `{updateId, requestId, userId, status}`. **It has no
-  body.**
+  body.** A requested review is `{updateId: null, status: PENDING}`; an
+  approval is `{updateId: <id>, status: APPROVED}`.
 - A PR comment is `{id, date, content, userId, requestId}`.
-- An update is `{id, headCommitHash, date, requestId}`; approve and
-  request-for-changes are posted against an update id, so a verdict is bound
-  to a head by the forge itself, and a push resets the approval.
-- `GET /~api/users/me` answers 403 to an agent (service account) token.
-- `GET /~api/pulls?query=open and to be reviewed by me` works with an agent
-  token.
-- Read from the OneDev source, not exercised: creating a comment is refused
-  unless the comment's `userId` is the token's own user (or the token is an
-  administrator).
+- `GET /~api/pulls?query=open and to be reviewed by me` lists the PRs that
+  wait for the token's account.
+- PR refs are `refs/pulls/<N>/head`, `/merge` and `/build`. A repository
+  imported from GitHub also carries GitHub's `refs/pull/<N>/head`; the adapter
+  uses only the OneDev form.
+- Every reviewer on the PR, required by branch protection or added by hand,
+  must approve or be removed before a merge. Required reviewers are recomputed
+  when the PR is updated, not when the rule is created.
+- Project settings and other users' profiles answer 403 to an agent.
 
-Not verified: the name of the PR head ref for F3. Until it is, F3 fetches the
-head commit by sha (taken from the latest update) — this needs the server to
-allow fetching a reachable sha, to be checked in step 2.
+Not measured: whether a push removes an approval record or changes its status
+(§6 holds in both cases).
 
 ## 6. Mapping
 
@@ -122,35 +134,22 @@ reason to use it.
 
 The script refuses to publish unless the profile's actual login equals the
 configured one; a wrong profile would post an "independent" review from the
-author. On OneDev an agent token cannot read its own profile.
+author. On OneDev this is the same check with `GET /~api/users/me`.
 
-Owner's proposal (2026-12-14): keep the token and the expected identity in one
-per-agent secret, so there is nothing to compare. Adopted, with one addition,
-because a pairing in a file is a declaration, and the failure it must catch is
-exactly a wrong token in the right file.
-
-- The agent's env file holds `ONEDEV_ACCESS_TOKEN`, `ONEDEV_LOGIN` and
-  `ONEDEV_USER_ID` (the numeric id, entered by the owner from the admin UI).
-  The file is selected by the configured agent, as the `gh` profile is today.
-- The forge checks the pairing for us: the marker comment is created with
-  `userId = ONEDEV_USER_ID`, and OneDev refuses it when the token belongs to
-  another user. So the first write of a publication fails closed before any
-  verdict exists.
+- The agent's env file holds `ONEDEV_SERVER_URL`, `ONEDEV_ACCESS_TOKEN` and
+  `ONEDEV_LOGIN`. The file is selected by the configured agent, as the `gh`
+  profile is today. The harness compares `ONEDEV_LOGIN` with `name` from
+  `/users/me` before any paid call and refuses on a mismatch (exit 2).
+- The numeric `id` from the same answer is compared with `submitterId` of the
+  PR for the "reviewer is not the author" refusal.
 - After the review is posted, the harness reads the review records back and
-  requires one with `userId = ONEDEV_USER_ID` on the reviewed update;
-  otherwise exit 2 with a named reason.
+  requires one with that `id` on the reviewed update; otherwise exit 2.
 
-Limit: an administrator token passes the comment check under any `userId`.
-An agent token must not be an administrator; the read-back catches the
-mismatch after the fact, not before. This is a deployment rule; step 2 states
-it in the README.
+The check earned its place on the first day: a token file prepared for one
+agent held another agent's token, and `/users/me` showed it.
 
-Alternative rejected: regular user accounts instead of service accounts. The
-owner found no difference except e-mail and password login, and nothing
-measured says a regular account can read its own profile through a token.
-
-The PR author for the "author is not the reviewer" refusal comes from
-`submitterId` of the PR compared with `ONEDEV_USER_ID`.
+Deployment rules: an agent account holds no role above Code Writer, because
+its token inherits the account; agent tokens are never administrator tokens.
 
 ## 8. Tests
 
@@ -158,44 +157,34 @@ The PR author for the "author is not the reviewer" refusal comes from
 - Step 2: a fake OneDev (HTTP stub in `tests/`, like `forge_fake.py`) covering:
   publish approve and request-changes; second run on the same head publishes
   nothing; marker comment without a review record is not a verdict; approve,
-  push, run again → exit 6; comment refused for a foreign `userId` → exit 2 and
-  no review; read-back mismatch → exit 2; unknown host → exit 2; a GitHub
+  push, run again → exit 6; configured login differs from `/users/me` → exit 2 before
+  any paid call; read-back mismatch → exit 2; unknown host → exit 2; a GitHub
   `origin` never loads the OneDev file.
-- Live acceptance on the pilot repository, by the owner's command, recorded in
+- Live acceptance on `discovery`, by the owner's command, recorded in
   `docs/evidence/`.
 
-## 9. Open questions for the owner
+## 9. Decisions and open questions
 
-1. Is a second repository going to move to OneDev? If not, stop after this
-   spec.
-2. `ONEDEV_USER_ID` for each agent account has to be entered by the owner; the
-   agents cannot read it.
-3. The agent account that reviews on OneDev: the fleet has one reviewer login
-   on GitHub (`ai-prosto`). On OneDev there are three agent accounts. Which of
-   them may publish verdicts, and is "reviewer vendor differs from author
-   vendor" a rule the harness enforces or a rule of assignment?
+Decided by the owner on 2026-12-14:
 
-## 10. Owner's answers and a proposed review loop (2026-12-14)
+- A second repository moves to OneDev: `discovery` (done; the first two pull
+  requests there were authored by one agent account, reviewed by another and
+  merged by the owner, and exported to GitHub as one commit).
+- Token and expected login live in one per-agent env file (§7).
 
-**Second repository.** The owner wants one moved. Proposed: `discovery`. It
-pairs with `discovery-toolkit`, which is already on OneDev, its pack is about
-1 MiB, and none of the review or merge machinery of the fleet lives in it.
-Cost: its four GitHub workflows (`python`, `governance`, `vendor-drift`,
-`vendor-integrity`) need a `.onedev-buildspec.yml` equivalent before branch
-protection can require a build.
+Open:
 
-**Who may publish verdicts** is a rule, not a forge setting. OneDev already
-decides whose approval counts through the branch protection's reviewer list.
-The harness enforces only "the reviewer is not the submitter" (§7). "Reviewer
-from another vendor than the author" is a rule of assignment: whoever requests
-the review picks the reviewer by it.
+1. Which agent accounts may publish verdicts through the harness. Proposed:
+   any agent account whose env file the operator selects; the harness enforces
+   only "reviewer is not the submitter", and "reviewer from another vendor"
+   stays a rule of assignment.
+2. Whether the human stays a required reviewer once agent review is automatic,
+   or the branch rule requires an agent review and restricts who may merge.
+   Not needed for this adapter; needed before the doorbell runs it unattended.
 
-**`ONEDEV_USER_ID`.** The owner sees only Login Name and Full Name in the
-account form. If the id cannot be read from the admin page address, the
-harness can learn it read-only: a review requested from an account appears in
-`GET /pulls/{id}/reviews` as a record with that account's `userId`.
+## 10. Owner's idea: a command-line review loop (2026-12-14)
 
-**Owner's idea: a command-line review loop.** An agent that finished its work
+An agent that finished its work
 runs one script with the PR and the reviewers' settings; reviewers run in
 turn and return the work when needed, like spec-runner tasks.
 
@@ -225,31 +214,3 @@ State lives on the forge, so a crash loses nothing. The idea as stated wins
 when one operator sits at one machine and wants the result in one sitting;
 then a synchronous wrapper over steps 1 and 2 is enough and no daemon is
 needed. Separate spec once this one is merged.
-
-## 11. Measured after the tokens were recreated (2026-12-14, supersedes parts of §5–§7)
-
-The first agent tokens carried their own project list (the deleted pilot
-project). A token's project list can only name projects its owner manages, so
-an agent with the Code Writer role can pick none. The tokens were recreated
-with "Has Owner Permissions", which gives a token exactly its account's rights.
-
-- `GET /~api/users/me` now answers 200 with `id`, `name`, `fullName` for every
-  agent token. **F1 is therefore the same check as on GitHub**: the actual
-  login must equal the configured one, before anything is published. The env
-  file keeps `ONEDEV_LOGIN`; `ONEDEV_USER_ID` and the forge-side trick with the
-  comment's `userId` (§7) are not needed. The read-back of the review record
-  after publication stays as a cheap second check.
-- This check already caught a real fault on the day it started working: the
-  file meant for one agent held another agent's token.
-- F3: OneDev's own pull request refs are `refs/pulls/<N>/head`, `/merge` and
-  `/build` (seen on PR 1 of `discovery`). Repositories imported from GitHub
-  also carry GitHub's `refs/pull/<N>/head`; the adapter uses only the OneDev
-  form.
-- A requested review appears as `{updateId: null, userId, status: PENDING}`
-  and the PR shows up in the reviewer's `to be reviewed by me` query.
-- Opening a PR: `POST /~api/pulls` with `targetProjectId`, `sourceProjectId`,
-  `targetBranch`, `sourceBranch`, `title`, `description`, `mergeStrategy`,
-  `reviewerIds`; the submitter is the token's account.
-
-Deployment rule that replaces the administrator caveat of §7: an agent account
-holds no role above Code Writer, because its token inherits the account.
