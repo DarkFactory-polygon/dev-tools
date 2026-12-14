@@ -174,3 +174,54 @@ The PR author for the "author is not the reviewer" refusal comes from
    on GitHub (`ai-prosto`). On OneDev there are three agent accounts. Which of
    them may publish verdicts, and is "reviewer vendor differs from author
    vendor" a rule the harness enforces or a rule of assignment?
+
+## 10. Owner's answers and a proposed review loop (2026-12-14)
+
+**Second repository.** The owner wants one moved. Proposed: `discovery`. It
+pairs with `discovery-toolkit`, which is already on OneDev, its pack is about
+1 MiB, and none of the review or merge machinery of the fleet lives in it.
+Cost: its four GitHub workflows (`python`, `governance`, `vendor-drift`,
+`vendor-integrity`) need a `.onedev-buildspec.yml` equivalent before branch
+protection can require a build.
+
+**Who may publish verdicts** is a rule, not a forge setting. OneDev already
+decides whose approval counts through the branch protection's reviewer list.
+The harness enforces only "the reviewer is not the submitter" (§7). "Reviewer
+from another vendor than the author" is a rule of assignment: whoever requests
+the review picks the reviewer by it.
+
+**`ONEDEV_USER_ID`.** The owner sees only Login Name and Full Name in the
+account form. If the id cannot be read from the admin page address, the
+harness can learn it read-only: a review requested from an account appears in
+`GET /pulls/{id}/reviews` as a record with that account's `userId`.
+
+**Owner's idea: a command-line review loop.** An agent that finished its work
+runs one script with the PR and the reviewers' settings; reviewers run in
+turn and return the work when needed, like spec-runner tasks.
+
+Weak points of the idea as stated:
+
+- The author chooses its reviewers and their settings. That removes the
+  separation the rest of the fleet keeps: the reviewed side must not configure
+  the review.
+- One long process holds the author's session while paid reviews run, and a
+  crash loses the place in the loop.
+- An unbounded "return until clean" loop is what the paid-round budget was
+  introduced to stop (nine rounds on one PR).
+
+Proposed form that keeps what the idea is for:
+
+1. `request-review <pr>`: the only thing the author runs. It sets the reviewer
+   on the forge from a policy file the author cannot edit (reviewer by vendor,
+   never the submitter) and exits.
+2. The doorbell sees the request and runs `review-pr.sh` (already built).
+3. A third doorbell event, "changes requested on a PR I submitted", wakes the
+   author with the published findings; the author pushes and runs
+   `request-review` again.
+4. The loop is bounded by the existing budget: one full round and one targeted
+   recheck; after that the PR goes to the owner.
+
+State lives on the forge, so a crash loses nothing. The idea as stated wins
+when one operator sits at one machine and wants the result in one sitting;
+then a synchronous wrapper over steps 1 and 2 is enough and no daemon is
+needed. Separate spec once this one is merged.
