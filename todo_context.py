@@ -53,6 +53,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from plan_issue_refs import issue_ref_from_diagnostic
+
 try:  # the pinned shared parser; absent only when run outside `uv run --frozen`
     import plan_fields as _pf
 except ImportError:  # pragma: no cover - guarded at call time, not import time
@@ -404,7 +406,10 @@ def read_graph(
         if r.get("source_node_id") == node_id and not r.get("resolved_target")
     ]
     mine = [
-        d for d in findings if node_id in (d.get("subject_uri"), d.get("related_uri"))
+        d
+        for d in findings
+        if node_id in (d.get("subject_uri"), d.get("related_uri"))
+        and issue_ref_from_diagnostic(d["code"], d["message"]) is None
     ]
     repo = node_id.removeprefix("todo://").split("/", 1)[0]
     item_id = node_id.rsplit("/", 1)[-1]
