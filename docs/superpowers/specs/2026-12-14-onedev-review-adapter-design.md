@@ -225,3 +225,31 @@ State lives on the forge, so a crash loses nothing. The idea as stated wins
 when one operator sits at one machine and wants the result in one sitting;
 then a synchronous wrapper over steps 1 and 2 is enough and no daemon is
 needed. Separate spec once this one is merged.
+
+## 11. Measured after the tokens were recreated (2026-12-14, supersedes parts of §5–§7)
+
+The first agent tokens carried their own project list (the deleted pilot
+project). A token's project list can only name projects its owner manages, so
+an agent with the Code Writer role can pick none. The tokens were recreated
+with "Has Owner Permissions", which gives a token exactly its account's rights.
+
+- `GET /~api/users/me` now answers 200 with `id`, `name`, `fullName` for every
+  agent token. **F1 is therefore the same check as on GitHub**: the actual
+  login must equal the configured one, before anything is published. The env
+  file keeps `ONEDEV_LOGIN`; `ONEDEV_USER_ID` and the forge-side trick with the
+  comment's `userId` (§7) are not needed. The read-back of the review record
+  after publication stays as a cheap second check.
+- This check already caught a real fault on the day it started working: the
+  file meant for one agent held another agent's token.
+- F3: OneDev's own pull request refs are `refs/pulls/<N>/head`, `/merge` and
+  `/build` (seen on PR 1 of `discovery`). Repositories imported from GitHub
+  also carry GitHub's `refs/pull/<N>/head`; the adapter uses only the OneDev
+  form.
+- A requested review appears as `{updateId: null, userId, status: PENDING}`
+  and the PR shows up in the reviewer's `to be reviewed by me` query.
+- Opening a PR: `POST /~api/pulls` with `targetProjectId`, `sourceProjectId`,
+  `targetBranch`, `sourceBranch`, `title`, `description`, `mergeStrategy`,
+  `reviewerIds`; the submitter is the token's account.
+
+Deployment rule that replaces the administrator caveat of §7: an agent account
+holds no role above Code Writer, because its token inherits the account.
