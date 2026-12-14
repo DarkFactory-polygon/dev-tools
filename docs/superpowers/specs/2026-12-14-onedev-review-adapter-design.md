@@ -178,18 +178,24 @@ Decided by the owner on 2026-12-14:
   that change architecture or contracts. Everything else is to pass on an
   agent review and a green build once agent review runs automatically.
 
-What the last decision needs, outside this adapter:
+Further decisions of the same day, all outside this adapter:
 
-- A written list of critical paths per repository (contracts, schemas, build
-  and CI definitions, authority-root paths, design specs). It does not exist
-  yet; the owner approves it.
-- A forge rule that requires the human only when those paths change, and an
-  agent review otherwise. OneDev's branch protection is expected to allow a
-  reviewer requirement per path; this is not verified on 17.2.11.
-- A rule for who may merge. Agents hold Code Writer; if nothing restricts
-  merging, an agent could merge a non-critical pull request after another
-  agent's approval. Whether that is wanted is the owner's call; until it is
-  decided, the current rule (the human approves every pull request) stays.
+- Critical = a change to the architecture spec, including its approval (the
+  spec does not exist yet), or to a contract between repositories, modules or
+  agents.
+- A critical pull request is labelled at creation; the issue, ADR or TODO item
+  it originates from carries the same label.
+- An agent may merge a non-critical pull request after another agent's
+  approval.
+
+A label set by the author is a declaration, so it needs a check the author
+does not control: a path rule on the forge if OneDev has one (not verified on
+17.2.11), otherwise a build job that fails when a critical path changes without
+the label. The reviewing agent may add the label itself. The draft list of
+critical paths for `discovery` and `discovery-toolkit` and the open points
+(no architecture spec path yet; a guard for agent merges on OneDev, as
+`merge-pr.sh` is on GitHub) are in section R11 of the LAN-first proposal; they
+get their own spec.
 
 ## 10. Owner's idea: a command-line review loop (2026-12-14)
 
