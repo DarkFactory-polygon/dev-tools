@@ -46,7 +46,7 @@ hooks:
 # явный перечень ниже: конфиг прогона и spec/.gitignore; .github, profiles, весь
 # contracts/; скрипты обвязки (merge-pr.sh, human-merge.sh, review-pr.sh,
 # attest-vendor.sh, ssot_env.sh, approval_branches.sh, governance/halt_gate.py);
-# вендор-кит ревью scripts/review; узлы spec/ двух воркстримов; защищённая
+# вендор-кит ревью scripts/review; слой форжа scripts/forge; узлы spec/ двух воркстримов; защищённая
 # цепочка песочницы авторского агента. Прочие authority-root пути (в т. ч.
 # governance/act_*, df/, tests/df/, pyproject.toml, uv.lock) здесь не названы:
 # их охраняют merge-гард (merge-pr.sh) и ревью PR, а не harness_guard.
@@ -67,6 +67,7 @@ harness_files:
   - approval_branches.sh
   - governance/halt_gate.py
   - scripts/review
+  - scripts/forge
   - workstreams/stray-md-disables-i8-for-legacy-v1-20260922/spec
   - workstreams/i5-traceless-noop-after-abandon-20260923/spec
   # Песочница авторского агента — защищённая цепочка (ЗЦ, дизайн §19 п.2,
