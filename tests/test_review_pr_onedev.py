@@ -118,6 +118,8 @@ elif method == "POST" and parts[:1] == ["pulls"] and parts[2:] == ["merge"]:
     if not state.get("merge_is_a_no_op"):
         pr["status"] = "MERGED"
     state["merged_by"] = state["me"]["id"]
+    # The real server uses the raw body as the commit message.
+    state["merge_message"] = body or ""
 elif method == "POST" and parts[:1] == ["pulls"] and parts[2:] == ["delete-source-branch"]:
     if state.get("fail_delete_branch"):
         refuse(406)

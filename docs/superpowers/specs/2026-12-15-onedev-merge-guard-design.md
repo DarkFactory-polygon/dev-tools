@@ -372,3 +372,26 @@ attestation marker for the current head in place of the verdict marker; the
 pair with the account's approval record and our verdict line is still
 required. A docs-only pull request is therefore merged without a model
 review, as on GitHub; that is the rule of the scope router, not a new one.
+
+### 10.5 First real agent merge (2026-12-15)
+
+By the owner's command: pull request 8 of `discovery` on OneDev (docs only,
+head `fe80a3bf`), approved by the reviewing agent with a scope attestation
+and by the owner, build `test` green, merged by the author's agent account
+through `scripts/forge/onedev-merge.sh`, exit 0, status read back `MERGED`,
+squash commit `df425712` on `master`.
+
+Measured by it: the whole chain of checks against the live server, the
+merge call, the read-back. Before it, on probe pull requests: the group rule
+picks an agent other than the submitter; the file protection adds the owner
+on a critical path and only there; the script answers 2 on a pending
+reviewer and 3 on a critical path.
+
+Defect found by it: the merge call sent no body, the server takes the body
+as the commit message, and the squash commit on `master` has an **empty
+message**. It cannot be repaired without rewriting a protected branch and
+stays as it is. The script now sends `<title> (#<number>)` and refuses a
+pull request without a title.
+
+Still not exercised live: the label being added by the script, a refusal on
+a failed build, the re-reads catching a change, branch deletion.

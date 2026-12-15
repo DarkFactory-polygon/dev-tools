@@ -54,6 +54,7 @@ class MergeFleet(OneDevFleet):
                 "targetBranch": "master",
                 "submitterId": AUTHOR_ID,
                 "mergeStrategy": "SQUASH_SOURCE_BRANCH_COMMITS",
+                "title": "docs: a change",
             },
             "reviews": [self.approval()],
             "comments": [self.verdict_comment("APPROVED", self.head_sha)],
@@ -101,6 +102,21 @@ def test_ready_pull_request_is_merged(mf: MergeFleet) -> None:
     assert f"merged: {PROJECT}#7 at {mf.head_sha} as reviewer-bot" in res.stdout
     assert "branch_deleted" not in state
     assert mf.gh_calls() == ""
+
+
+def test_merge_carries_a_commit_message(mf: MergeFleet) -> None:
+    """Measured on the first real merge: no body, an empty commit message."""
+    assert mf.merge().returncode == 0
+    assert mf.state()["merge_message"] == "docs: a change (#7)\n"
+
+
+def test_pull_request_without_a_title_is_not_merged(mf: MergeFleet) -> None:
+    pr = dict(mf.state()["pr"], title="")
+    mf.ready(pr=pr)
+    res = mf.merge()
+    assert res.returncode == 2
+    assert "no title" in res.stderr
+    assert_not_merged(mf)
 
 
 def test_token_never_on_a_command_line_or_in_output(mf: MergeFleet) -> None:
