@@ -395,3 +395,25 @@ pull request without a title.
 
 Still not exercised live: the label being added by the script, a refusal on
 a failed build, the re-reads catching a change, branch deletion.
+
+### 10.6 After acceptance (2026-12-15)
+
+The owner accepted the guard on 2026-12-15 and keeps the general rule at
+`group(agents):1 user(<owner>)`: an agent merges only after the owner's
+approval too. §4.2 step 4 (the owner leaves that seat) is not done and is
+the owner's to do.
+
+The **[unverified]** of §4.4 is answered: the kit's verdict schema
+(`.github/codex/review-schema.json`, vendored from the review kit) is
+closed. A finding has `kind` from `defect | file-missing` and
+`additionalProperties: false` on both levels, so the reviewer has no place
+to say "architectural". §6 step 5 therefore needs a kit wave first (a new
+optional field or a new `kind`, re-vendored into every repository), and
+`review-pr.sh` can add the label only after that. Until then the label
+comes from the author and from the path match.
+
+Since the list was written: the doorbell for OneDev review requests (§9)
+is `scripts/forge/onedev-pending.sh` plus two flags of `doorbell.py`; the
+checklist of §4.2 for the next project is
+`docs/runbooks/onedev-project-setup.md`.
+
