@@ -99,9 +99,10 @@ die() {
 # оверрайд для тестов и ephemeral-workspace.
 script_dir=$(cd "$(dirname "$0")" && pwd)
 . "$script_dir/df_config.sh"
-# Слой форжа: все обращения к GitHub — функции forge_* этого файла (дизайн
-# docs/superpowers/specs/2026-12-14-onedev-review-adapter-design.md, шаг 1).
-. "$script_dir/scripts/forge/github.sh"
+# Слой форжа (дизайн docs/superpowers/specs/2026-12-14-onedev-review-adapter-design.md):
+# все обращения к форжу — функции forge_* одного из файлов scripts/forge/.
+# Какой из двух подключить, решает origin целевого клона — ниже, после его
+# чтения; флага и переменной для выбора нет.
 
 repo=""
 pr=""
@@ -348,32 +349,56 @@ repo_dir=$(cd "$repo_dir" && pwd)
 if ! origin_url=$(git -C "$repo_dir" config --get remote.origin.url); then
     die 2 "remote origin not configured for '$repo'"
 fi
+forge=github
 case "$origin_url" in
     git@github.com:*)        slug="${origin_url#git@github.com:}" ;;
     https://github.com/*)    slug="${origin_url#https://github.com/}" ;;
     ssh://git@github.com/*)  slug="${origin_url#ssh://git@github.com/}" ;;
-    *) die 2 "origin '$origin_url' does not look like GitHub — cannot derive slug" ;;
+    *)
+        # Не GitHub. Единственная иная возможность — проект OneDev того
+        # сервера, который назван в профиле ревьюера (REVIEW_ONEDEV_ENV):
+        # сверку origin с адресом сервера делает forge_profile. Профиль не
+        # задан — прежний отказ, слово в слово.
+        [ -n "${REVIEW_ONEDEV_ENV:-}" ] \
+            || die 2 "origin '$origin_url' does not look like GitHub — cannot derive slug"
+        forge=onedev ;;
 esac
-slug="${slug%.git}"
-case "$slug" in
-    */*) : ;;
-    *) die 2 "could not parse owner/name from origin '$origin_url'" ;;
-esac
+# Два литеральных подключения, а не путь из переменной: подключаемый файл
+# решает, от чьего имени уйдёт вердикт.
+if [ "$forge" = "onedev" ]; then
+    # Одна учётка на автора и ревьюера — причина режима test на GitHub; на
+    # OneDev учётки раздельные, ради этого он и заведён.
+    [ "$df_mode" != "test" ] \
+        || die 2 "mode = \"test\" is not offered on OneDev: the reviewer there" \
+            "is a separate account."
+    . "$script_dir/scripts/forge/onedev.sh"
+    forge_profile || exit $?
+else
+    . "$script_dir/scripts/forge/github.sh"
+    slug="${slug%.git}"
+    case "$slug" in
+        */*) : ;;
+        *) die 2 "could not parse owner/name from origin '$origin_url'" ;;
+    esac
+fi
 
 # Профиль публикации — env, иначе конфиг DarkFactory (`accounts.agent*`,
 # df_config.sh); зашитых умолчаний нет, отказ конфига — код 2.
-if [ -z "${REVIEW_GH_CONFIG_DIR:-}" ]; then
-    REVIEW_GH_CONFIG_DIR=$(df_cfg accounts.agent_gh_config_dir) || exit $?
-fi
-if [ -z "${REVIEW_LOGIN:-}" ]; then
-    REVIEW_LOGIN=$(df_cfg accounts.agent) || exit $?
-fi
+# На OneDev профиль и логин уже выставил forge_profile (файл агента).
+if [ "$forge" = "github" ]; then
+    if [ -z "${REVIEW_GH_CONFIG_DIR:-}" ]; then
+        REVIEW_GH_CONFIG_DIR=$(df_cfg accounts.agent_gh_config_dir) || exit $?
+    fi
+    if [ -z "${REVIEW_LOGIN:-}" ]; then
+        REVIEW_LOGIN=$(df_cfg accounts.agent) || exit $?
+    fi
 
-# Preflight профиля — ДО любых обращений к PR: протухший токен должен
-# называться сразу, а не после платного прогона ревьюера.
-[ -d "$REVIEW_GH_CONFIG_DIR" ] || die 2 "reviewer profile not found: \
+    # Preflight профиля — ДО любых обращений к PR: протухший токен должен
+    # называться сразу, а не после платного прогона ревьюера.
+    [ -d "$REVIEW_GH_CONFIG_DIR" ] || die 2 "reviewer profile not found: \
 $REVIEW_GH_CONFIG_DIR — run:
   GH_CONFIG_DIR=\"$REVIEW_GH_CONFIG_DIR\" gh auth login --hostname github.com --web"
+fi
 if ! login=$(forge_login 2>&1); then
     die 2 "reviewer profile not responding: $login"
 fi
@@ -608,7 +633,7 @@ try_use_verdict_file() {
 # ревью обязаны видеть ОДНО состояние базы — освежаем её явным fetch здесь,
 # дальше все вызовы кита идут без --fetch. Destination в refspec делает
 # освежение безусловным даже на single-branch клоне (devtools#73).
-if ! fetch_err=$(git -C "$repo_dir" fetch -q origin \
+if ! fetch_err=$(forge_git -C "$repo_dir" fetch -q origin \
     "+refs/heads/$base_ref:refs/remotes/origin/$base_ref" 2>&1); then
     echo "$fetch_err" >&2
     die 2 "could not refresh base origin/$base_ref before review"
@@ -995,7 +1020,11 @@ fi
 # обвязка не мешает. Она делает перерасход осознанным и видимым.
 budget_max=2  # 1 полный review + 1 адресный recheck
 budget_dir="${REVIEW_BUDGET_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/ai-prosto/review-budget}"
-budget_ledger="$budget_dir/$(printf '%s' "$slug" | tr '/' '_')-${pr}.log"
+# Журнал — на (форж, проект, PR): одноимённые проекты двух форжей с одним
+# номером PR не должны делить бюджет. У GitHub имя файла прежнее.
+budget_key="$slug"
+[ "$forge" = "github" ] || budget_key="$forge/$slug"
+budget_ledger="$budget_dir/$(printf '%s' "$budget_key" | tr '/' '_')-${pr}.log"
 budget_used=0
 budget_exceeded=0
 budget_override_used=0

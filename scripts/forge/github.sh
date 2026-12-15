@@ -39,10 +39,16 @@ forge_pr_facts() {
         --jq '.baseRefName + " " + .headRefOid + " " + .state'
 }
 
+# git against the forge. GitHub needs nothing added: the clone's own
+# transport and credentials are used.
+forge_git() {
+    git "$@"
+}
+
 # F3. Fetch the head of the pull request into the local ref $1. `+` forces:
 # a re-run after a new push must move the ref. The work tree is not touched.
 forge_fetch_head() {
-    git -C "$repo_dir" fetch -q origin "+pull/$pr/head:$1"
+    forge_git -C "$repo_dir" fetch -q origin "+pull/$pr/head:$1"
 }
 
 # F4. Every review of the pull request, raw, as the stream of JSON arrays
