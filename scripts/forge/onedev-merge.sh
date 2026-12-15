@@ -27,12 +27,12 @@
 # appropriate); 3 guard: a human merges this one; 4 the forge refused, or the
 # head moved after the checks; 5 a pin of the caller does not hold.
 #
-# This file and scripts/forge/onedev.sh decide what an agent may merge:
+# This file and scripts/forge/onedev-api.sh decide what an agent may merge:
 # harness paths, merged by a human.
 #
 # shellcheck shell=sh
 # shellcheck disable=SC1091  # sourced files are checked on their own
-# shellcheck disable=SC2034  # origin_url is read by scripts/forge/onedev.sh
+# shellcheck disable=SC2034  # origin_url is read by scripts/forge/onedev-api.sh
 # shellcheck disable=SC2154  # slug is set by forge_profile
 set -eu
 
@@ -100,7 +100,7 @@ origin_url=$(git -C "$repo_dir" config --get remote.origin.url) \
 REVIEW_ONEDEV_ENV="${MERGE_ONEDEV_ENV:-${REVIEW_ONEDEV_ENV:-}}"
 [ -n "$REVIEW_ONEDEV_ENV" ] || die 2 "no agent profile: set MERGE_ONEDEV_ENV \
 (or REVIEW_ONEDEV_ENV) to the agent's env file"
-. "$script_dir/scripts/forge/onedev.sh"
+. "$script_dir/scripts/forge/onedev-api.sh"
 
 OD_MERGE_LABEL_KEY='label'
 
@@ -163,6 +163,12 @@ forge_verdict_approvers() {
         | $who'
 }
 
+odm_work=""
+# shellcheck disable=SC2329  # the EXIT trap calls it
+odm_cleanup() {
+    [ -z "$odm_work" ] || rm -rf "$odm_work"
+}
+
 onedev_merge() {
     [ -z "${MERGE_APP_ID:-}${MERGE_APP_KEY:-}" ] || die 2 "App mode is not \
 offered on OneDev: unset MERGE_APP_ID and MERGE_APP_KEY"
@@ -205,7 +211,7 @@ this script does not change it"
 $expect_head — the verdict is about another state"
     fi
     odm_work=$(mktemp -d "${TMPDIR:-/tmp}/merge-pr-onedev.XXXXXX")
-    trap 'rm -rf "$odm_work"' EXIT
+    trap odm_cleanup EXIT
     odm_head_ref="refs/merge/pr-$pr"
     odm_base_ref="refs/merge/base-$pr"
     forge_fetch_head "$odm_head_ref" \
@@ -226,7 +232,7 @@ is NOT pinned" >&2
 
     # --- the label ---------------------------------------------------------
     CRITICAL_PATHS="${CRITICAL_PATHS:-\
-$script_dir/contracts/critical-paths/v1/paths.toml}"
+$script_dir/scripts/forge/critical-paths/v1/paths.toml}"
     odm_label=$(sed -n "s/^$OD_MERGE_LABEL_KEY = \"\\(.*\\)\"\$/\\1/p" \
         "$CRITICAL_PATHS" | head -1)
     [ -n "$odm_label" ] || die 2 "no label named in $CRITICAL_PATHS"
@@ -241,7 +247,7 @@ $script_dir/contracts/critical-paths/v1/paths.toml}"
     git -C "$repo_dir" diff --no-renames --name-only "$odm_mb" "$odm_head_ref" \
         > "$odm_work/files" || die 2 "diff of ${slug}#${pr} not computed"
     odm_rc=0
-    python3 -I "$script_dir/critical_paths.py" --contract "$CRITICAL_PATHS" \
+    python3 -I "$script_dir/scripts/forge/critical_paths.py" --contract "$CRITICAL_PATHS" \
         match "$repo" < "$odm_work/files" > "$odm_work/critical" || odm_rc=$?
     case "$odm_rc" in
         0) : ;;

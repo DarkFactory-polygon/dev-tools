@@ -21,7 +21,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-SCRIPTS = ("merge-pr.sh", "human-merge.sh")
+SCRIPTS = ("merge-pr.sh", "human-merge.sh", "scripts/forge/onedev-merge.sh")
 #: Конфигурация зависимостей, по которой `uv run --frozen --exact` ставит
 #: окружение проверяльщика.
 UV_DEPENDENCY_FILES = ("pyproject.toml", "uv.lock")
@@ -46,6 +46,22 @@ SAFE_COMMANDS = frozenset(
         "df_cfg",
     }
 )  # fmt: skip
+#: Команды, допустимые ТОЛЬКО в названном входе и в файлах, которые он
+#: подключает (решение владельца 2026-12-15: мерж на OneDev — под той же
+#: проверкой). Общий список не расширяется: `merge-pr.sh` и `human-merge.sh`
+#: по-прежнему не могут вызвать `curl` или `rm`. Функции слоя форжа — тела в
+#: `scripts/forge/onedev-api.sh` и в самом входе, разбираются тем же разбором.
+ENTRY_COMMANDS = {
+    "scripts/forge/onedev-merge.sh": frozenset(
+        {
+            "curl", "mktemp", "rm",
+            "od_env_value", "od_api", "od_me", "od_pr", "od_head",
+            "forge_profile", "forge_git", "forge_login", "forge_fetch_head",
+            "forge_pr_labels", "forge_add_label", "forge_build_status",
+            "forge_verdict_approvers", "odm_cleanup", "onedev_merge",
+        }
+    ),
+}  # fmt: skip
 #: Функции из `SAFE_COMMANDS`, чьё тело живёт в подключаемом файле: вызов
 #: честен, только если ЭТОТ скрипт подключил файл выше по тексту — иначе тело
 #: (и то, что оно исполняет) в проверяемую цепочку не попало бы.
@@ -187,7 +203,10 @@ def _strip_keywords(command: str) -> str:
     return command
 
 
-def _scan(root: Path, script: str, seen: set[str]) -> tuple[list[Launch], list[str]]:
+def _scan(
+    root: Path, script: str, seen: set[str], extra: frozenset[str] = frozenset()
+) -> tuple[list[Launch], list[str]]:
+    safe = SAFE_COMMANDS | extra
     found: list[Launch] = []
     problems: list[str] = []
     text = (root / script).read_text(encoding="utf-8")
@@ -219,9 +238,9 @@ def _scan(root: Path, script: str, seen: set[str]) -> tuple[list[Launch], list[s
             found.append(Launch(script, "source", path))
             if path not in seen and (root / path).is_file():
                 seen.add(path)
-                more, extra = _scan(root, path, seen)
+                more, nested = _scan(root, path, seen, extra)
                 found += more
-                problems += extra
+                problems += nested
         elif m := _PY_STDLIB.match(command):
             found.append(Launch(script, "py-stdlib", m.group(1)))
         elif m := _PY_UV.match(command) or _PY_UV_GOV.match(command):
@@ -238,10 +257,10 @@ def _scan(root: Path, script: str, seen: set[str]) -> tuple[list[Launch], list[s
             if (
                 not handler
                 or command not in text
-                or (handler[0] not in "-'" and handler not in SAFE_COMMANDS)
+                or (handler[0] not in "-'" and handler not in safe)
             ):
                 problems.append(f"{script}: нераспознанный запуск: {segment}")
-        elif word not in SAFE_COMMANDS:
+        elif word not in safe:
             problems.append(f"{script}: нераспознанный запуск: {segment}")
         elif word in SOURCED_FUNCTIONS and not any(
             x.script == script and x.kind == "source" and x.path == defn
@@ -299,7 +318,7 @@ def launches(root: Path, scripts=SCRIPTS) -> tuple[list[Launch], list[str]]:
     problems: list[str] = []
     seen: set[str] = set()
     for script in scripts:
-        more, extra = _scan(root, script, seen)
+        more, extra = _scan(root, script, seen, ENTRY_COMMANDS.get(script, frozenset()))
         found += more
         problems += extra
     return found, problems

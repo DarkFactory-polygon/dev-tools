@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Critical paths: which changed files make a pull request need the human.
 
-The list is `contracts/critical-paths/v1/paths.toml`, keyed by repository
+The list is `scripts/forge/critical-paths/v1/paths.toml`, keyed by repository
 (design `docs/superpowers/specs/2026-12-15-onedev-merge-guard-design.md`).
 Three commands, none of which writes anywhere:
 
@@ -33,7 +33,8 @@ import urllib.request
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-CONTRACT = Path(__file__).resolve().parent / "contracts/critical-paths/v1/paths.toml"
+ROOT = Path(__file__).resolve().parent.parent.parent
+CONTRACT = ROOT / "scripts/forge/critical-paths/v1/paths.toml"
 EXIT_CLEAN, EXIT_FINDING, EXIT_USAGE = 0, 1, 2
 Fetch = Callable[[str, str], object]
 

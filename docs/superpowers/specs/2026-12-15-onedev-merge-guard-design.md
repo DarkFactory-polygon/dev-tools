@@ -314,3 +314,32 @@ Left as it is, with the reason:
   boundary is the file protection on the forge.
 - **Any account other than the author may be the approver** (owner decision
   2026-12-14). Which accounts count is the forge's group rule.
+
+### 10.2 Trust chain closed (owner decision 2026-12-15)
+
+`scripts/forge/onedev-merge.sh` is the third entry point of the trust-chain
+check. What it took:
+
+- **Correction of §10.** It said the list `contracts/critical-paths/` was
+  under authority-root. It was not, in either list: an agent-merged pull
+  request could have emptied it. The check found this as soon as the script
+  was added to it.
+- The matcher and the list moved to `scripts/forge/critical_paths.py` and
+  `scripts/forge/critical-paths/v1/paths.toml`. The prefix `scripts/forge/`
+  is already in both protected lists, so nothing in those lists changed.
+  Trade-off: the list no longer sits under `contracts/` with the other
+  SSOT files. The alternative is one line (`contracts/critical-paths/`) in
+  each of the two lists plus `critical_paths.py` itself; the owner can ask
+  for the move back at that price.
+- The OneDev layer is split: `onedev-api.sh` (profile, the API call, git
+  with the token, shared facts) and `onedev.sh` (the review half, which
+  sources the first). The merge sources only the API half, because the
+  review half runs the kit's command line (`"$@"`), a form the check must
+  keep refusing.
+- The check got a per-entry command list (`ENTRY_COMMANDS`): `curl`,
+  `mktemp`, `rm` and the forge functions are allowed in the OneDev entry and
+  the files it sources, and remain an unrecognised launch in `merge-pr.sh`
+  and `human-merge.sh`. Tests pin both directions.
+
+Not covered, as before: the tests of the new script and of the matcher are
+not authority-root (the tests of `merge-pr.sh` are not either).

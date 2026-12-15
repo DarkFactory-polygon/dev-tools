@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-import critical_paths as cp
+from scripts.forge import critical_paths as cp
 
 TOKEN = "stub-token-not-a-secret"
 

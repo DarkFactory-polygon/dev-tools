@@ -60,6 +60,9 @@ EXPECTED_CHAIN = [
     "governance/policy_rule.py",
     "governance/ssot_env.py",
     "pyproject.toml",
+    "scripts/forge/critical-paths/v1/paths.toml",
+    "scripts/forge/critical_paths.py",
+    "scripts/forge/onedev-api.sh",
     "ssot_env.sh",
     "uv.lock",
 ]
@@ -86,8 +89,47 @@ def test_trust_chain_is_what_we_think() -> None:
         ("py-uv", "governance/brief_merge_check.py"),
         ("py-uv", "governance/act_premerge.py"),
         ("py-uv", "governance/act_app_token.py"),
+        # The agent merge on OneDev (owner decision 2026-12-15).
+        ("source", "scripts/forge/onedev-api.sh"),
+        ("py-stdlib", "scripts/forge/critical_paths.py"),
     }
     assert sorted(ht.required_paths(ROOT)) == EXPECTED_CHAIN
+
+
+@pytest.mark.parametrize("script", ["merge-pr.sh", "human-merge.sh"])
+@pytest.mark.parametrize(
+    "command", sorted(ht.ENTRY_COMMANDS["scripts/forge/onedev-merge.sh"])
+)
+def test_onedev_merge_commands_are_not_allowed_elsewhere(
+    tmp_path: Path, script: str, command: str
+) -> None:
+    """The extra commands belong to one entry point: the same line in the
+    GitHub merge scripts is still an unrecognised launch."""
+    (tmp_path / script).write_text(f"set -eu\n{command} something\n")
+    _, problems = ht.launches(tmp_path, (script,))
+    assert any("нераспознанный запуск" in p for p in problems), problems
+
+
+def test_onedev_merge_entry_still_refuses_unknown_commands(tmp_path: Path) -> None:
+    entry = "scripts/forge/onedev-merge.sh"
+    (tmp_path / "scripts" / "forge").mkdir(parents=True)
+    (tmp_path / entry).write_text(
+        'set -eu\n. "$script_dir/scripts/forge/lib.sh"\ncurl -sS x\n'
+    )
+    (tmp_path / "scripts" / "forge" / "lib.sh").write_text("curl y\nwget z\n")
+    _, problems = ht.launches(tmp_path, (entry,))
+    assert [p for p in problems if "нераспознанный запуск" in p] == [
+        "scripts/forge/lib.sh: нераспознанный запуск: wget z"
+    ]
+
+
+def test_onedev_merge_does_not_source_the_review_half() -> None:
+    """onedev.sh runs the review kit's command line (`"$@"`); the merge must
+    not load it."""
+    found, _ = ht.launches(ROOT, ("scripts/forge/onedev-merge.sh",))
+    assert ("source", "scripts/forge/onedev.sh") not in {
+        (x.kind, x.path) for x in found
+    }
 
 
 def _without(prefixes, path: str) -> tuple[str, ...]:
@@ -153,6 +195,8 @@ def _repo(tmp_path: Path, launch: str = _GOOD_LAUNCH, *, b_lazy: bool = False) -
     (root / "pyproject.toml").write_text("")
     (root / "uv.lock").write_text("")
     (root / "merge-pr.sh").write_text("#!/bin/sh\n")
+    (root / "scripts" / "forge").mkdir(parents=True)
+    (root / "scripts" / "forge" / "onedev-merge.sh").write_text("#!/bin/sh\n")
     (root / "human-merge.sh").write_text(f"#!/bin/sh\nscript_dir=.\n{launch}")
     return root
 
