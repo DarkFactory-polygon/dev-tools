@@ -97,6 +97,19 @@ forge_git() {
         GIT_CONFIG_VALUE_0="Authorization: Bearer $OD_TOKEN" git "$@"
 }
 
+# Run the review kit ("$@" is its command line) without any credential for
+# the forge. The kit and the reviewer process it starts must not hold the
+# token, so the kit's own freshness probe (`git ls-remote`) cannot
+# authenticate on a private server. It must then fail at once instead of
+# asking the operator for a password on the terminal or borrowing one from a
+# credential helper: the kit treats an unreachable remote as "not checked",
+# and the driver has already refreshed the base itself with forge_git.
+forge_kit() {
+    GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="" SSH_ASKPASS="" \
+        GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper \
+        GIT_CONFIG_VALUE_0="" "$@"
+}
+
 # The token's account as JSON ({id, name, ...}).
 od_me() {
     od_api GET /users/me
@@ -222,8 +235,10 @@ forge_publish() {
         -H "Content-Type: application/json" \
         --data-binary "@$work/onedev-comment.json") || return 1
     [ -n "$_od_call" ] || return 0
-    if ! od_api POST "/pulls/$_od_update/$_od_call" \
-        -H "Content-Type: application/json" --data-binary '""' > /dev/null; then
+    # No body: the server takes the body as a raw note and posts a non-blank
+    # one as a second comment (live acceptance 2026-12-15: a JSON `""` became
+    # a comment of two quote characters).
+    if ! od_api POST "/pulls/$_od_update/$_od_call" > /dev/null; then
         od_api DELETE "/pull-request-comments/$_od_comment" > /dev/null \
             || echo "the verdict comment $_od_comment could not be taken back;" \
                 "without its review record it is not a verdict" >&2
