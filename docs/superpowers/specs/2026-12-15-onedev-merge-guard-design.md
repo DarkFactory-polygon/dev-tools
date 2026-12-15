@@ -1,0 +1,237 @@
+# Critical-path check and merge guard on OneDev: design
+
+Date: 2026-12-15. Status: draft for the owner's review. Nothing here is
+built or configured. Follows `2026-12-14-onedev-review-adapter-design.md`
+(the review half, live since 2026-12-15).
+
+Markers: **[measured]** seen on the project's OneDev 17.2.11;
+**[source]** read in the public source of tag `v17.2.11`, not run;
+**[unverified]** neither.
+
+## 1. Goal
+
+The owner's decisions of 2026-12-14:
+
+1. The human is a required reviewer only for critical pull requests: a
+   change to the architecture spec (including its approval) or to a contract
+   between repositories, modules or agents.
+2. A non-critical pull request may be merged by an agent after another
+   agent's approval.
+3. A critical pull request carries the label `human-merge-required` from
+   creation; the reviewing agent may add it; a mechanical path check backs
+   the label.
+
+Today none of it is enforced on OneDev. The human approves every pull
+request there, and nothing but that approval stops an agent from merging.
+Goal: enforce 1 to 3 so that the human can leave the required-reviewer seat
+on non-critical pull requests without opening a hole.
+
+Not a goal: the loop that wakes a reviewer for a OneDev pull request
+(`doorbell.py` reads GitHub only). That is a separate small change, §9.
+
+## 2. What the forge can do by itself
+
+- **Path rule.** A branch protection holds *file protections*: path
+  patterns, each with its own required reviewers and required builds. A
+  pull request that changes a matching file gets those reviewers added.
+  **[source]** `BranchProtection.fileProtections`, `FileProtection`,
+  `DefaultPullRequestReviewService.reconcileReviews`.
+- **Review rule.** `user(<name>)` and `group(<name>):<n>`. The submitter is
+  never selected. A group member who is already a reviewer of the pull
+  request is preferred over a random one, so the reviewer the operator chose
+  satisfies the group rule. **[source]** `selectReviewers`.
+- **Merge condition.** `POST /pulls/{id}/merge` needs code-write permission
+  and refuses unless: open, not work-in-progress, no conflicts, **every**
+  review record is `APPROVED` or `EXCLUDED`, required builds passed.
+  **[source]** `PullRequest.checkMergeCondition`. That every listed reviewer
+  must approve was also **[measured]** on pull requests 2 and 3.
+- **Stale approvals.** After a push, the approval of a reviewer *required by
+  the branch rule* is reset to pending if the diff changed; the approval of
+  a reviewer who was merely added by hand is kept, unless a file rule needs
+  them again. **[source]**. Consistent with **[measured]**: on pull request
+  3 the agent, added by hand, stayed `APPROVED` on the old update after a
+  push.
+- **No head pin.** The merge call takes no expected commit. **[source]**
+- **Labels.** A label must first exist as a server-wide label definition;
+  none exist today **[measured]**. Anyone who may modify the pull request
+  may add or remove a label **[source]**: its author included.
+- **Reading the protection settings** needs more than an agent token: the
+  project settings endpoint answers 403 to it **[measured]**.
+
+Consequence: the forge can enforce "these paths need the human" and "one
+agent other than the author must approve, and again after a push" without
+any script of ours. It cannot enforce a label, and it cannot pin a head.
+
+## 3. Options
+
+| | A. Forge rules only | B. Harness only (`merge-pr.sh`) | C. Forge rules + harness (proposed) |
+|---|---|---|---|
+| Critical paths need the human | enforced by the server | refused by the script; a direct API merge passes | enforced by the server, refused earlier by the script |
+| Author cannot self-approve | server | script | both |
+| Approval is ours, on the current head, with a verdict body | no: any `APPROVED` record counts | yes | yes |
+| Label `human-merge-required` stops an agent merge | no | yes | yes |
+| Head pin | no | check-then-merge, a short race remains | same race, but a push also resets the required approval on the server |
+| Survives a deliberate bypass by an agent | yes | no | yes for paths and for "another account approved" |
+| Two lists of critical paths to keep in step | no (server only, invisible in git) | no (file only) | yes: file is the source, a check compares |
+| Work | owner clicks, no code | medium | medium + owner clicks |
+
+A alone loses the label, the verdict pairing and the audit trail in the
+repository: the rule would live only in a settings page an agent cannot
+read. B alone repeats the GitHub situation the fleet already names honestly
+("a rule and defense-in-depth, not a security boundary"), but without the
+forge boundary behind it. **C**: the forge is the boundary for the two
+things it can enforce; the harness adds what it cannot.
+
+## 4. Proposed shape
+
+### 4.1 Source of truth for critical paths
+
+One file in this repository, under `contracts/` (authority-root already, so
+only a human merges a change to the list):
+
+`contracts/critical-paths/v1/paths.toml`
+
+```toml
+label = "human-merge-required"
+
+[repo.discovery]
+paths = ["src/discovery/contract/**", "src/discovery/darkfactory/**", "…"]
+```
+
+Content: the table the owner approved on 2026-12-14 (LAN-first proposal,
+section R11), nothing added. Keyed by repository name. The architecture
+spec has no path yet; when it gets one, it is one line here.
+
+### 4.2 Forge configuration (the owner's hands, once per project)
+
+Applied by the owner in the OneDev UI from a printed checklist; an agent has
+neither the right nor the task to change it.
+
+1. Group `agents` with the agent accounts.
+2. Branch protection on `master`:
+   review requirement `group(agents):1`; required build `test`;
+   one file protection per repository with the critical paths and reviewer
+   `user(<owner>)`.
+3. Label definition `human-merge-required`.
+4. The owner's own accounts leave the unconditional required-reviewer seat.
+   **Last step, after the acceptance of §7.**
+
+A command `critical_paths.py render --repo <r>` prints the path patterns in
+OneDev's syntax for pasting. `critical_paths.py check` compares the file
+with the server; it needs a token that may read project settings, so the
+owner runs it (§8, question 3).
+
+### 4.3 Harness: `merge-pr.sh` on a OneDev origin
+
+Same entry point, forge chosen by `origin` exactly as in `review-pr.sh`.
+The GitHub path is untouched. On OneDev the script is a short separate
+branch, because most of the GitHub path (App mode, approval branches,
+`--approve-node`) has no meaning there and is refused by name.
+
+Checks, in order, each a refusal with its own message:
+
+1. Profile: token's account equals `ONEDEV_LOGIN`.
+2. Pull request open, not work-in-progress; head = `--expect-head` if given.
+3. Label `human-merge-required` present → exit 3, human merges.
+4. Changed files (computed locally from the fetched head against the merge
+   base) match a critical path → exit 3, and the label is added if missing.
+5. A verdict exists: our comment with both markers for the **current** head,
+   paired with an `APPROVED` record of an account that is neither the
+   submitter nor (§8, question 1) the merging account.
+6. No other reviewer is pending or requested changes.
+7. Builds of the current head: the required job passed.
+8. Re-read the head; if it moved, exit 5. Then `POST …/merge`.
+9. Read back: status `MERGED`.
+
+New forge-layer functions for this: `forge_pr_labels`, `forge_add_label`,
+`forge_builds`, `forge_merge`. `forge_past_reviews` is reused as is.
+
+### 4.4 The label
+
+Set by the author at creation when the source (issue, ADR, TODO item)
+carries it; added by the reviewing agent when it judges a change
+architectural; added by the harness when paths match (4.3 step 4). It is a
+signal and a harness stop, **not** the boundary: its author can remove it.
+The boundary for paths is the file protection.
+
+`review-pr.sh` gains one thing: a finding field the reviewer can set
+("architectural: yes") makes the publishing step add the label.
+**[unverified]** whether the kit's verdict schema has room for it without a
+kit change; if not, this part waits for a kit wave.
+
+## 5. Trade-offs and residual risk, stated plainly
+
+- **Architecture in an ordinary code file** is caught only by the reviewing
+  agent's judgment and the label. No path rule sees it. An agent that both
+  misses it and merges is not stopped. Mitigation: none mechanical;
+  the findings log records each miss.
+- **Two agents, one operator.** "Another agent approved" is two accounts,
+  not two independent minds; with one model behind both it is weaker still.
+  The forge cannot tell. The owner already accepted reviewer ≠ author as the
+  only identity rule.
+- **Race between check and merge**: seconds. A push in that window resets
+  the required approval on the server if the diff changed **[source]**,
+  which closes most of it. Not measured.
+- **Drift between the file and the server**: possible until `check` runs.
+  When the file lists a path the server does not, the harness still
+  refuses and only a direct API merge passes. The worse case is a new
+  repository whose protection was never set up: the server then enforces
+  nothing. `check` lists projects without a protection.
+- **Direct merge through the API by an agent** skips the harness. For
+  critical paths and for the approval of another account the server still
+  refuses. For the label, the verdict body and the build of the *current*
+  head (if the build rule is not strict), it does not.
+
+## 6. Order of work
+
+1. `contracts/critical-paths/v1/paths.toml` + `critical_paths.py`
+   (`render`, `match <repo> <files…>`, `check`) + tests. No behaviour
+   anywhere yet.
+2. Owner applies §4.2 steps 1 to 3 on `discovery`, keeps himself required.
+3. Forge-layer functions + the OneDev branch of `merge-pr.sh`, tests
+   against the fake server (extended, as the review tests).
+4. Acceptance, §7. Then §4.2 step 4.
+5. Label from the reviewer's finding (after the kit question is answered).
+
+Steps 1 and 3 touch authority-root paths: human merge.
+
+## 7. Acceptance
+
+No protection is tested by attempting a real forbidden merge.
+
+- Path rule: open a pull request on `discovery` that touches a critical
+  path; **read** that the server added the owner as a pending reviewer.
+- Group rule: open an ordinary pull request with a chosen agent reviewer;
+  read that no second agent was drafted and that the author is not listed.
+- Stale approval: approve, push a change, read that the agent's record
+  returned to pending (this is where **[source]** becomes **[measured]**).
+- Harness refusals: `merge-pr.sh … --dry-run` on the critical pull request
+  (exit 3), on an unapproved one, on one whose head moved after approval.
+- One real agent merge of an ordinary, approved, green pull request, by the
+  owner's command; read back `MERGED` and who merged.
+
+## 8. Questions for the owner
+
+1. **May the author's own account press merge** once another agent approved
+   and the build is green, or must the merging account differ from the
+   author too? Proposed: the author may. The decision of 2026-12-14 says
+   "merged by an agent after another agent's approval" and the approval is
+   the independent act; a third account adds a step and no information.
+2. **Is a non-strict build enough?** The server can require the build of the
+   merged result rather than of the branch head ("strict"). Proposed: strict
+   on, at the cost of a rebuild after every merge to `master`.
+3. **Who runs `critical_paths.py check`?** It needs a token that reads
+   project settings. Proposed: the owner, by hand, after any change to the
+   list; no such token is stored for agents.
+4. **`discovery-toolkit`**: its branch protection was never verified.
+   Include it in step 2, or keep the pilot to `discovery`?
+
+## 9. Out of scope, named so it is not lost
+
+- Doorbell for OneDev review requests (reads the reviewer's pending
+  records, calls `review-pr.sh`).
+- One-call publish: the review call accepts a note that the server posts as
+  a comment, so the verdict body could travel with the approval atomically
+  instead of comment-then-record. Found in the live acceptance.
+- The same critical-path check on GitHub, where `merge-pr.sh` already
+  refuses authority-root paths and the label.

@@ -294,3 +294,20 @@ Two defects, both invisible to the fake, both fixed with a regression test:
 Not yet exercised live: request-for-changes, the stop rule after a push,
 taking a comment back after a failed review call.
 
+## 13. Live acceptance, round 2 (2026-12-15)
+
+Same pull request after a fix commit, with both fixes of §12 merged.
+
+Held: no password prompt; one comment, no stray one; `--targeted` with
+`--budget-override` published an approval whose record moved to the new
+update; the verdict header names the narrowed range and the override.
+
+Measured, and it corrects §11: after the push the agent's record stayed
+`APPROVED` on the old update. The server resets an approval only for a
+reviewer its branch rule requires; a reviewer added by hand keeps it
+(`reconcileReviews`). The pairing rule already handled both cases. The stop
+rule (exit 6 on a plain run) was reported by the operator, not observed by
+the author of this note.
+
+Still not exercised live: request-for-changes, taking a comment back.
+
