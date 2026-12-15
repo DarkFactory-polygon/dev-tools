@@ -82,6 +82,20 @@ elif method == "GET" and parts[:1] == ["pulls"] and len(parts) == 3:
             state["updates"].append(
                 {"id": latest["id"] + 1, "headCommitHash": "f" * 40, "requestId": pr["id"]}
             )
+        # A third party acts while the merge guard is between its checks
+        # and its merge call (the guard re-reads the head third).
+        late = state.get("late", {}) if state["updates_reads"] == 3 else {}
+        if "label" in late:
+            state.setdefault("labels", []).append(late["label"])
+        if "strategy" in late:
+            pr["mergeStrategy"] = late["strategy"]
+        if "base" in late:
+            import subprocess
+            subprocess.run(
+                ["git", "-C", late["base"]["origin"], "update-ref",
+                 "refs/heads/" + pr["targetBranch"], late["base"]["sha"]],
+                check=True,
+            )
     out = state.get(kinds[parts[2]], [])
 elif method == "GET" and parts[:1] == ["label-specs"]:
     specs = state.get("label_specs", [])

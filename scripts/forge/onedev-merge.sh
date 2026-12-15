@@ -140,20 +140,26 @@ forge_verdict_approvers() {
     _odm_updates=$(od_api GET "/pulls/$1/updates") || return 1
     _odm_reviews=$(od_api GET "/pulls/$1/reviews") || return 1
     _odm_comments=$(od_api GET "/pulls/$1/comments") || return 1
-    jq -rn --arg head "$2" --argjson submitter "$3" \
+    jq -rn --arg head "$2" --argjson submitter "$3" --arg re "$OD_VERDICT_RE" \
         --argjson updates "$_odm_updates" --argjson reviews "$_odm_reviews" \
         --argjson comments "$_odm_comments" '
         ($updates | max_by(.id)) as $latest
-        | ("<!-- codex-terminal-review head=" + $head + " ") as $marker
-        | ("<!-- onedev-review-verdict state=APPROVED head=" + $head + " -->") as $line
+        | ("<!-- codex-terminal-review head=" + $head + " fp=") as $marker
         | $reviews[]
         | select(.status == "APPROVED" and .updateId == $latest.id
                  and $latest.headCommitHash == $head
                  and .userId != $submitter)
         | .userId as $who
-        | select(any($comments[]; .userId == $who
-                     and ((.content // "") | contains($marker))
-                     and ((.content // "") | contains($line))))
+        # The verdict of an account is its LATEST comment with a verdict
+        # line; a comment with two such lines is not a verdict at all.
+        | ([$comments[] | select(.userId == $who)
+            | {id, body: (.content // "")}
+            | . + {lines: [.body | match($re; "g")]}
+            | select((.lines | length) > 0)] | max_by(.id)) as $last
+        | select($last != null and ($last.lines | length) == 1
+                 and $last.lines[0].captures[0].string == "APPROVED"
+                 and $last.lines[0].captures[1].string == $head
+                 and ($last.body | contains($marker)))
         | $who'
 }
 
@@ -286,12 +292,28 @@ is $odm_build" ;;
     fi
 
     # --- merge -------------------------------------------------------------
-    # The merge call takes no expected head: look once more, as late as
-    # possible. A push in the remaining window resets the required approval
+    # The merge call takes no expected head or base: look once more at
+    # everything a third party can change, as late as possible. A push in the remaining window resets the required approval
     # on the server when the diff changed, and the server then refuses.
     odm_now=$(od_head "$odm_id") || die 2 "head of ${slug}#${pr} not re-read"
     [ "$odm_now" = "$head_oid" ] || die 4 "PR ${slug}#${pr}: head moved to \
 $odm_now after the checks (was $head_oid) — nothing merged"
+    odm_facts_now=$(od_pr | jq -er \
+        '[.id, .status, .targetBranch, .submitterId, (.mergeStrategy // "")]
+         | map(tostring) | join(" ")') \
+        || die 2 "PR facts of ${slug}#${pr} not re-read"
+    [ "$odm_facts_now" = "$odm_facts" ] || die 4 "PR ${slug}#${pr}: status, \
+target branch or merge strategy changed after the checks — nothing merged"
+    labels=$(forge_pr_labels "$odm_id") \
+        || die 2 "labels of ${slug}#${pr} not re-read"
+    ! printf '%s\n' "$labels" | grep -Fxq -- "$odm_label" || die 3 "PR \
+${slug}#${pr}: label '$odm_label' appeared after the checks — a human merges it"
+    odm_base_now=$(forge_git -C "$repo_dir" ls-remote origin \
+        "refs/heads/$odm_base" | cut -f1) \
+        || die 2 "$odm_base of $slug not re-read"
+    [ "$odm_base_now" = "$odm_base_tip" ] || die 4 "PR ${slug}#${pr}: \
+$odm_base moved to '$odm_base_now' after the checks (was $odm_base_tip) — \
+nothing merged, run again"
     od_api POST "/pulls/$odm_id/merge" > /dev/null \
         || die 4 "merge of ${slug}#${pr} rejected (head under verification: \
 $head_oid)"

@@ -288,3 +288,29 @@ Not measured, read from the server's source only: the routes
 server implements what the source says. The read-only ones are checked in
 the acceptance of §7; the merge call only by the one real merge the owner
 orders.
+
+### 10.1 After a security review of the first commit
+
+Fixed: the verdict of an account is its latest comment with a verdict line,
+and a comment with two such lines is no verdict; right before the merge call
+the script re-reads the head, the status, target branch and merge strategy,
+the labels and the tip of the target branch, and merges nothing if any moved.
+
+Left as it is, with the reason:
+
+- **The build is not bound to the head by the script.** It trusts the
+  server's "current builds" of the pull request. Which commit such a build
+  carries under strict builds (the head or the merge preview) is not
+  measured, and a check against an unmeasured field would either pass
+  everything or refuse everything. To measure in the acceptance of §7; until
+  then the required build on the forge is the only binding.
+- **The authority-root list of devtools is not applied to the target
+  repository.** On OneDev the per-repository list of critical paths plays
+  that part; a repository missing from the list is refused. Approval
+  branches belong to the strict pipeline on GitHub.
+- **`CRITICAL_PATHS` can be pointed at another file through the
+  environment**, as `merge-pr.sh` allows for its own list. Whoever controls
+  the environment of the call can also call the merge API directly; the
+  boundary is the file protection on the forge.
+- **Any account other than the author may be the approver** (owner decision
+  2026-12-14). Which accounts count is the forge's group rule.

@@ -284,6 +284,30 @@ def test_accepted_call_without_a_merged_status_is_4(mf: MergeFleet) -> None:
     assert "the status is 'OPEN'" in res.stderr
 
 
+def test_label_added_after_the_checks_is_3(mf: MergeFleet) -> None:
+    mf.ready(late={"label": {"id": 201, "requestId": 31, "specId": 3}})
+    res = mf.merge()
+    assert res.returncode == 3, res.stderr
+    assert "appeared after the checks" in res.stderr
+    assert_not_merged(mf)
+
+
+def test_strategy_changed_after_the_checks_is_4(mf: MergeFleet) -> None:
+    mf.ready(late={"strategy": "CREATE_MERGE_COMMIT"})
+    res = mf.merge()
+    assert res.returncode == 4, res.stderr
+    assert "changed after the checks" in res.stderr
+    assert_not_merged(mf)
+
+
+def test_base_moved_after_the_checks_is_4(mf: MergeFleet) -> None:
+    mf.ready(late={"base": {"origin": str(mf.origin), "sha": mf.head_sha}})
+    res = mf.merge()
+    assert res.returncode == 4, res.stderr
+    assert "moved to" in res.stderr
+    assert_not_merged(mf)
+
+
 # --- label and critical paths ----------------------------------------------
 
 
@@ -380,6 +404,33 @@ def test_comment_that_said_changes_requested_does_not_pair(mf: MergeFleet) -> No
     mf.ready(comments=[mf.verdict_comment("CHANGES_REQUESTED", mf.head_sha)])
     assert mf.merge().returncode == 3
     assert_not_merged(mf)
+
+
+def test_later_changes_requested_comment_overrides_an_approving_one(
+    mf: MergeFleet,
+) -> None:
+    mf.ready(
+        comments=[
+            mf.verdict_comment("APPROVED", mf.head_sha, comment_id=90),
+            mf.verdict_comment("CHANGES_REQUESTED", mf.head_sha, comment_id=91),
+        ]
+    )
+    assert mf.merge().returncode == 3
+    assert_not_merged(mf)
+
+
+def test_comment_with_two_verdict_lines_is_not_a_verdict(mf: MergeFleet) -> None:
+    comment = mf.verdict_comment("APPROVED", mf.head_sha)
+    comment["content"] += "\n" + comment["content"].splitlines()[-1]
+    mf.ready(comments=[comment])
+    assert mf.merge().returncode == 3
+    assert_not_merged(mf)
+
+
+def test_earlier_unrelated_comments_do_not_hide_the_verdict(mf: MergeFleet) -> None:
+    chatter = {"id": 95, "userId": 6, "requestId": 31, "content": "thanks"}
+    mf.ready(comments=[mf.verdict_comment("APPROVED", mf.head_sha), chatter])
+    assert mf.merge().returncode == 0
 
 
 def test_verdict_for_an_older_head_is_not_enough(mf: MergeFleet) -> None:
