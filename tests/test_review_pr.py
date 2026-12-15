@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -3243,3 +3244,37 @@ def test_strict_marker_filter_has_a_single_copy() -> None:
     )
     assert text.count(match) == 1
     assert text.count('"$STRICT_MARKER_JQ"') == 2
+
+
+FORGE_FUNCTIONS = (
+    "forge_login",
+    "forge_pr_facts",
+    "forge_fetch_head",
+    "forge_past_reviews",
+    "forge_publish",
+)
+
+
+def _code_lines(path: Path) -> list[str]:
+    """Lines of a shell file that are not comments."""
+    return [
+        line
+        for line in path.read_text().splitlines()
+        if not line.lstrip().startswith("#")
+    ]
+
+
+def test_forge_calls_live_only_in_the_forge_layer() -> None:
+    """review-pr.sh reaches the forge only through the forge_* functions: a
+    direct `gh` or a pull-request refspec in the driver would bypass the layer
+    a second forge is plugged into (design 2026-12-14, step 1)."""
+    root = Path(__file__).parents[1]
+    driver = _code_lines(root / "review-pr.sh")
+    assert '. "$script_dir/scripts/forge/github.sh"' in driver
+    for line in driver:
+        assert not re.search(r"\bgh(_r)?\s+(api|pr|repo)\b", line), line
+        assert "pull/$pr/head" not in line, line
+    layer = "\n".join(_code_lines(root / "scripts" / "forge" / "github.sh"))
+    for name in FORGE_FUNCTIONS:
+        assert f"{name}() {{" in layer, name
+        assert any(re.search(rf"\b{name}\b", line) for line in driver), name

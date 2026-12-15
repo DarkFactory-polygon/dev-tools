@@ -92,15 +92,16 @@ die() {
 # DarkFactory; выставляются перед preflight ниже). REVIEW_LOGIN сверяется с
 # фактическим логином профиля: опечатка в GH_CONFIG_DIR молча постила бы
 # ревью от ОСНОВНОГО аккаунта — «независимое ревью» от самого автора PR.
-# Отказ дешевле такого конфуза.
-gh_r() {
-    GH_CONFIG_DIR="$REVIEW_GH_CONFIG_DIR" gh "$@"
-}
+# Отказ дешевле такого конфуза. Сами обращения к форжу — в слое
+# scripts/forge/ (подключается ниже, после script_dir).
 
 # Корень флота — `workspace.root` конфига DarkFactory; FLEET_ROOT — явный
 # оверрайд для тестов и ephemeral-workspace.
 script_dir=$(cd "$(dirname "$0")" && pwd)
 . "$script_dir/df_config.sh"
+# Слой форжа: все обращения к GitHub — функции forge_* этого файла (дизайн
+# docs/superpowers/specs/2026-12-14-onedev-review-adapter-design.md, шаг 1).
+. "$script_dir/scripts/forge/github.sh"
 
 repo=""
 pr=""
@@ -373,16 +374,14 @@ fi
 [ -d "$REVIEW_GH_CONFIG_DIR" ] || die 2 "reviewer profile not found: \
 $REVIEW_GH_CONFIG_DIR — run:
   GH_CONFIG_DIR=\"$REVIEW_GH_CONFIG_DIR\" gh auth login --hostname github.com --web"
-if ! login=$(gh_r api user --jq .login 2>&1); then
+if ! login=$(forge_login 2>&1); then
     die 2 "reviewer profile not responding: $login"
 fi
 [ "$login" = "$REVIEW_LOGIN" ] \
     || die 2 "profile returned login '$login', expected '$REVIEW_LOGIN' — \
 wrong account, cannot publish"
 
-if ! pr_info=$(gh_r pr view "$pr" --repo "$slug" \
-    --json baseRefName,headRefOid,state \
-    --jq '.baseRefName + " " + .headRefOid + " " + .state' 2>&1); then
+if ! pr_info=$(forge_pr_facts 2>&1); then
     die 2 "could not read PR ${slug}#${pr}: $pr_info"
 fi
 read -r base_ref head_oid state <<EOF
@@ -393,8 +392,7 @@ EOF
 # Голова PR — в служебный ref, рабочее дерево не трогаем. `+` — форс:
 # перегон того же PR после нового пуша обязан обновить ref.
 review_ref="refs/review/pr-$pr"
-if ! fetch_err=$(git -C "$repo_dir" fetch -q origin \
-    "+pull/$pr/head:$review_ref" 2>&1); then
+if ! fetch_err=$(forge_fetch_head "$review_ref" 2>&1); then
     echo "$fetch_err" >&2
     die 2 "could not fetch head of PR ${slug}#${pr}"
 fi
@@ -478,8 +476,7 @@ run_kit() {
 # Общая для публикации И для «наследовать без публикации»: exit 0 обязан
 # означать «текущий head проверен», каким бы путём он ни был получен.
 check_head_current() {
-    if ! cur_oid=$(gh_r pr view "$pr" --repo "$slug" \
-        --json headRefOid --jq .headRefOid 2>&1); then
+    if ! cur_oid=$(forge_pr_facts head 2>&1); then
         die 2 "could not re-check head of PR: $cur_oid"
     fi
     [ "$cur_oid" = "$head_sha" ] || die 4 "PR head moved: reviewed \
@@ -496,8 +493,7 @@ publish() {
     check_head_current
     _pub_flag="$1"
     [ "$df_mode" != "test" ] || _pub_flag="comment"
-    if ! gh_r pr review "$pr" --repo "$slug" "--$_pub_flag" \
-        --body-file "$work/body.md"; then
+    if ! forge_publish "$_pub_flag" "$work/body.md"; then
         die 2 "run completed (--$_pub_flag), but review publish failed."
     fi
     if [ "$_pub_flag" = "$1" ]; then
@@ -790,7 +786,7 @@ lr_delivered_state=""
 lr_known=0
 # lr_json/lr_fetch_ok кэшируют СЫРОЙ ответ /reviews для повторного
 # использования ниже, в блоке поиска наследуемого вердикта по отпечатку
-# (находка 12): без кэша тот блок звал бы `gh_r api --paginate` ВТОРОЙ раз на
+# (находка 12): без кэша тот блок звал бы `forge_past_reviews` ВТОРОЙ раз на
 # каждом прогоне — лишний round-trip и расход rate limit. lr_fetch_ok=1
 # означает «запрос состоялся», а не «разбор успешен» — второй потребитель
 # сам решает, что делать с сырым JSON.
@@ -868,8 +864,7 @@ lr_fetch_ok=0
 # на символ) и безмаркерный (lr_delivered_state, находка 1). Это два разных
 # вопроса к одному списку ревью, не замена одного другим.
 if command -v jq >/dev/null 2>&1; then
-    if lr_json=$(gh_r api --paginate "repos/$slug/pulls/$pr/reviews" \
-        2> "$work/lastreview.err"); then
+    if lr_json=$(forge_past_reviews 2> "$work/lastreview.err"); then
         lr_fetch_ok=1
         if lr_line=$(printf '%s' "$lr_json" \
             | jq -rs --arg login "$REVIEW_LOGIN" --arg mode "$df_mode" \
