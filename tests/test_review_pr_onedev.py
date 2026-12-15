@@ -67,9 +67,47 @@ elif method == "GET" and parts == ["pulls"]:
     want = f'"Target Project" is "{state["project"]}" and "Number" is "{pr["number"]}"'
     out = [pr] if query.get("query") == want else []
 elif method == "GET" and parts[:1] == ["pulls"] and len(parts) == 3:
-    if int(parts[1]) != pr["id"] or parts[2] not in ("updates", "reviews", "comments"):
+    kinds = {
+        "updates": "updates",
+        "reviews": "reviews",
+        "comments": "comments",
+        "labels": "labels",
+        "current-builds": "builds",
+    }
+    if int(parts[1]) != pr["id"] or parts[2] not in kinds:
         refuse(404)
-    out = state[parts[2]]
+    if parts[2] == "updates":
+        state["updates_reads"] = state.get("updates_reads", 0) + 1
+        if state.get("move_head_at") == state["updates_reads"]:
+            state["updates"].append(
+                {"id": latest["id"] + 1, "headCommitHash": "f" * 40, "requestId": pr["id"]}
+            )
+    out = state.get(kinds[parts[2]], [])
+elif method == "GET" and parts[:1] == ["label-specs"]:
+    specs = state.get("label_specs", [])
+    if len(parts) == 1:
+        out = specs
+    else:
+        found = [s for s in specs if s["id"] == int(parts[1])]
+        if not found:
+            refuse(404)
+        out = found[0]
+elif method == "POST" and parts == ["pull-request-labels"]:
+    label = json.loads(body)
+    label["id"] = 1 + max([l["id"] for l in state.get("labels", [])], default=200)
+    state.setdefault("labels", []).append(label)
+    out = label["id"]
+elif method == "POST" and parts[:1] == ["pulls"] and parts[2:] == ["merge"]:
+    # The real server re-checks its own merge condition and takes no head.
+    if int(parts[1]) != pr["id"] or state.get("fail_merge"):
+        refuse(406)
+    if not state.get("merge_is_a_no_op"):
+        pr["status"] = "MERGED"
+    state["merged_by"] = state["me"]["id"]
+elif method == "POST" and parts[:1] == ["pulls"] and parts[2:] == ["delete-source-branch"]:
+    if state.get("fail_delete_branch"):
+        refuse(406)
+    state["branch_deleted"] = True
 elif method == "POST" and parts == ["pull-request-comments"]:
     comment = json.loads(body)
     if comment["userId"] != state["me"]["id"] or comment["requestId"] != pr["id"]:

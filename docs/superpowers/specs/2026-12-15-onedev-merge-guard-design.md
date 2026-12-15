@@ -240,3 +240,51 @@ requirement is strict; the owner runs `check` by hand; the first step covers
   instead of comment-then-record. Found in the live acceptance.
 - The same critical-path check on GitHub, where `merge-pr.sh` already
   refuses authority-root paths and the label.
+
+## 10. As built: step 3 (2026-12-15)
+
+The merge on OneDev is `scripts/forge/onedev-merge.sh`, an entry point of its
+own, and not a branch inside `merge-pr.sh` as §4.3 proposed. Reason: the
+trust-chain check of the merge scripts (`tests/harness_trust.py`) accepts a
+closed list of commands in `merge-pr.sh` and everything it sources, and
+`test_shell_reads_authority_ssot_and_hardcodes_nothing` forbids naming a
+protected path in it. A branch inside would have meant widening both checks
+for `curl`, `mktemp` and the whole forge layer, that is, weakening the guard
+of the GitHub merge to add another forge. `merge-pr.sh` is byte for byte
+unchanged and still refuses a non-GitHub origin; a test pins that.
+
+Trade-off, stated plainly: the new script is under authority-root (prefix
+`scripts/forge/`), but it is **not** covered by the trust-chain check, which
+knows only `merge-pr.sh` and `human-merge.sh`. It starts `python3 -I
+critical_paths.py`, which is not under authority-root either, and reads
+`contracts/critical-paths/`, which is. Putting `critical_paths.py` and the
+new script under the same check is a decision for the owner, not taken here.
+
+Differences from §4.3:
+
+- Arguments and exit codes are those of `merge-pr.sh`. `--print-globs` and
+  App mode are not offered.
+- The merge strategy is not sent with the merge call: the server merges with
+  the strategy stored on the pull request. The script refuses (2) when the
+  flag and the stored strategy differ, and never changes it.
+- Check 6: a pending reviewer is exit 2 (wait and retry), a request for
+  changes is exit 3.
+- Check 7: the build is read from `/pulls/{id}/current-builds` by job name
+  (`MERGE_ONEDEV_JOB`, default `test`); the newest build of that job decides.
+  Whether this is the build of the merge result is the server's rule
+  (`requireStrictBuilds`), not something the script can see.
+- Check 8: a head that moved after the checks is exit 4, not 5: 5 stays "the
+  caller's pin does not hold", as in `merge-pr.sh`.
+- The verdict is strict: an APPROVED record on the latest update, by an
+  account other than the submitter, and a comment of the same account with
+  both the driver's marker and the line `onedev-review-verdict
+  state=APPROVED` for the current head. An approval clicked in the UI does
+  not let an agent merge.
+
+Not measured, read from the server's source only: the routes
+`/pulls/{id}/labels`, `/label-specs`, `/pull-request-labels`,
+`/pulls/{id}/current-builds`, `/pulls/{id}/merge`,
+`/pulls/{id}/delete-source-branch` and the shapes of their answers. The fake
+server implements what the source says. The read-only ones are checked in
+the acceptance of §7; the merge call only by the one real merge the owner
+orders.
