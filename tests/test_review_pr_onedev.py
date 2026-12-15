@@ -93,6 +93,17 @@ elif method == "POST" and parts[:1] == ["pulls"] and len(parts) == 3:
         state["reviews"].append(mine[0])
     if not state.get("drop_review"):
         mine[0].update(updateId=latest["id"], status=status[parts[2]])
+    # The server reads the body as a raw note (not JSON) and posts a non-blank
+    # one as a comment of its own (PullRequestResource.approve, 17.2.11).
+    if (body or "").strip():
+        state["comments"].append(
+            {
+                "id": 1 + max([c["id"] for c in state["comments"]], default=100),
+                "requestId": pr["id"],
+                "userId": state["me"]["id"],
+                "content": body.strip(),
+            }
+        )
 else:
     refuse(404)
 with open(state_path, "w") as fh:
@@ -401,3 +412,36 @@ def test_budget_ledger_is_kept_per_forge(od: OneDevFleet) -> None:
     assert od.run("demo", "7").returncode == 0
     ledgers = sorted(p.name for p in (od.tmp / "review-budget").iterdir())
     assert ledgers == ["onedev_team_demo-7.log"]
+
+
+KIT_ENV_STUB = """#!/bin/sh
+# Records what the kit would see of git's credential machinery.
+{
+  echo "prompt=${GIT_TERMINAL_PROMPT:-<unset>}"
+  echo "askpass=${GIT_ASKPASS-<unset>}"
+  echo "helper=$(git config --get-all credential.helper | tr '\\n' ',')"
+  echo "header=$(git config --get-all http.extraHeader)"
+  env | grep -c 'stub-token-not-a-secret'
+} > "$KIT_ENV_LOG"
+echo "stub verdict body"
+exit 0
+"""
+
+
+def test_kit_gets_no_credential_and_cannot_prompt(od: OneDevFleet) -> None:
+    """Live acceptance 2026-12-15: the kit's `git ls-remote` asked the operator
+    for a password. The kit must hold neither the token nor a way to ask."""
+    od.write_kit(KIT_ENV_STUB)
+    log = od.tmp / "kit-env.log"
+    _git("config", "credential.helper", "store", cwd=od.repo)
+    res = od.run("demo", "7", KIT_ENV_LOG=str(log), GIT_TERMINAL_PROMPT="1")
+    assert res.returncode == 0, res.stderr
+    prompt, askpass, helper, header, token_hits = log.read_text().splitlines()
+    assert (prompt, askpass, header, token_hits) == (
+        "prompt=0",
+        "askpass=",
+        "header=",
+        "0",
+    )
+    # An empty last value resets the helper list, whatever the machine has.
+    assert helper.endswith("store,,"), helper

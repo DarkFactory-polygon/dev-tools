@@ -271,3 +271,26 @@ Measured against the live server, read-only, with the author's own token:
 verdicts. Not exercised live: creating a comment, approve and
 request-for-changes, deleting a comment. Those are the live acceptance of §8
 and need the owner's command.
+
+## 12. Live acceptance, round 1 (2026-12-15)
+
+`discovery` pull request 3 on OneDev, author `claudebot`, reviewer `codex`,
+one paid call, `--dry-run --write-verdict` then `--use-verdict`.
+
+Held: the profile check, the head fetch, the comment with both markers, the
+review record `APPROVED` on the reviewed update, the read-back.
+
+Two defects, both invisible to the fake, both fixed with a regression test:
+
+1. **The kit asked the operator for a password.** Its freshness probe
+   (`git ls-remote`) runs without the token by design. `forge_kit` now runs
+   the kit with terminal prompts off and no credential helper; the probe
+   reports "not checked".
+2. **A second comment of two quote characters.** The approve endpoint reads
+   its body as a raw note, not as JSON, and posts a non-blank note as a
+   comment. The call now has no body. The fake server now behaves like the
+   real one here.
+
+Not yet exercised live: request-for-changes, the stop rule after a push,
+taking a comment back after a failed review call.
+

@@ -492,7 +492,7 @@ run_kit() {
         REVIEW_SCHEMA="$trusted_schema" \
         REVIEW_PROMPT="$trusted_prompt" \
         REVIEW_SCOPE_RULES="$prose_paths_file" \
-            sh "$trusted_kit_dir/local.sh" "$@"
+            forge_kit sh "$trusted_kit_dir/local.sh" "$@"
     )
 }
 

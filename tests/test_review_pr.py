@@ -3253,6 +3253,7 @@ FORGE_FUNCTIONS = (
     "forge_past_reviews",
     "forge_publish",
     "forge_git",
+    "forge_kit",
 )
 
 

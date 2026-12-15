@@ -45,6 +45,12 @@ forge_git() {
     git "$@"
 }
 
+# Run the review kit ("$@" is its command line). The kit's own git calls use
+# the clone's transport, as before the layer existed.
+forge_kit() {
+    "$@"
+}
+
 # F3. Fetch the head of the pull request into the local ref $1. `+` forces:
 # a re-run after a new push must move the ref. The work tree is not touched.
 forge_fetch_head() {
