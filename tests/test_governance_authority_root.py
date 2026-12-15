@@ -118,6 +118,10 @@ def test_prefixes_read_from_the_ssot_file() -> None:
         # имеет. 7 из 7 таких PR человек мержил руками по ручному лейблу —
         # теперь это механика, а не память агента.
         "review-pr.sh",
+        # Forge layer of review-pr.sh (design 2026-12-14): the sourced file
+        # decides whose name a verdict is published under and which head it
+        # is bound to, so it is protected like the driver itself.
+        "scripts/forge/",
         # Инструмент, публикующий одобрение вместо содержательного ревью
         # (находка ревью на devtools#279). Довод буквально тот же, что у
         # review-pr.sh: он решает, дойдёт ли approve до PR. Отдельно важно,
