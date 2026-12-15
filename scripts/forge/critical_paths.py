@@ -5,7 +5,8 @@ The list is `scripts/forge/critical-paths/v1/paths.toml`, keyed by repository
 (design `docs/superpowers/specs/2026-12-15-onedev-merge-guard-design.md`).
 Three commands, none of which writes anywhere:
 
-    match  <repo> [file ...]   print the files that match (stdin if none given);
+    match  <repo> [file ...]   print the files that match (stdin if none given;
+                               --null: stdin is NUL-separated, for `git diff -z`);
                                exit 1 when at least one matches, 0 when none
     render <repo>              print the patterns as one space-separated line,
                                the form the OneDev file-protection field takes
@@ -52,9 +53,8 @@ def main(argv: list[str] | None = None, fetch: Fetch | None = None) -> int:
             print(" ".join(patterns))
             return EXIT_CLEAN
         if args.command == "match":
-            files = args.files or [line.strip() for line in sys.stdin if line.strip()]
-            hits = matching(files, patterns)
-            print("\n".join(hits), end="\n" if hits else "")
+            hits = matching(_files(args), patterns)
+            print("\n".join(_printable(h) for h in hits), end="\n" if hits else "")
             return EXIT_FINDING if hits else EXIT_CLEAN
         url, token = read_env_file(args.env_file)
         setting = (fetch or fetch_json)(
@@ -67,6 +67,26 @@ def main(argv: list[str] | None = None, fetch: Fetch | None = None) -> int:
     for finding in findings:
         print(finding)
     return EXIT_FINDING if findings else EXIT_CLEAN
+
+
+def _files(args: argparse.Namespace) -> list[str]:
+    """Names to match: arguments, else stdin by line, or NUL-separated.
+
+    `--null` is for `git diff --name-only -z`: without `-z` git prints a name
+    with a non-ASCII byte, a quote or a control character in C quotes
+    (`"dir/\\321\\204.py"`), and such a line matches no pattern.
+    """
+    if args.files:
+        return args.files
+    if args.null:
+        raw = sys.stdin.buffer.read().split(b"\0")
+        return [name.decode("utf-8", "surrogateescape") for name in raw if name]
+    return [line.strip() for line in sys.stdin if line.strip()]
+
+
+def _printable(name: str) -> str:
+    """A name that is safe to print even when its bytes are not UTF-8."""
+    return name.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
 
 
 def load_patterns(repo: str, contract: Path = CONTRACT) -> list[str]:
@@ -99,7 +119,8 @@ def pattern_regex(pattern: str) -> re.Pattern[str]:
     """`**` crosses directories, `*` and `?` do not; the rest is literal."""
     parts = re.split(r"(\*\*|\*|\?)", pattern)
     wild = {"**": ".*", "*": "[^/]*", "?": "[^/]"}
-    return re.compile("".join(wild.get(p, re.escape(p)) for p in parts))
+    # DOTALL: a file name may hold a newline, and `**` must cover it too.
+    return re.compile("".join(wild.get(p, re.escape(p)) for p in parts), re.DOTALL)
 
 
 def compare(patterns: list[str], setting: object, branch: str) -> list[str]:
@@ -172,6 +193,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     match = commands.add_parser("match")
     match.add_argument("repo")
     match.add_argument("files", nargs="*")
+    match.add_argument("--null", action="store_true", help="stdin is NUL-separated")
     commands.add_parser("render").add_argument("repo")
     check = commands.add_parser("check")
     check.add_argument("repo")

@@ -343,3 +343,19 @@ check. What it took:
 
 Not covered, as before: the tests of the new script and of the matcher are
 not authority-root (the tests of `merge-pr.sh` are not either).
+
+### 10.3 File names git would quote (security review, 2026-12-15)
+
+`git diff --name-only` prints a name with a non-ASCII byte, a quote or a
+control character in C quotes, and such a line matched no critical path: a
+file `profiles/ф.toml` would not have stopped an agent merge. The merge
+script now asks for raw NUL-separated names (`-z`) and the matcher reads
+them with `match --null`; `**` also covers a newline inside a name. Tests
+build pull requests with such names.
+
+Measured on the server the same day (read-only, agent token): the label
+definition exists; `/pulls/{id}/labels` answers; `/pulls/{id}/current-builds`
+returns `jobName`, `status`, `commitHash` and `refName`, and the build of a
+pull request runs on `refs/pulls/<n>/merge`, the merge preview, not on the
+head. So the script cannot bind the build to the head by comparing hashes;
+the binding is the server's (§10.1).

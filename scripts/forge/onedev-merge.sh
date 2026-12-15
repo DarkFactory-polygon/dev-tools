@@ -244,11 +244,13 @@ $script_dir/scripts/forge/critical-paths/v1/paths.toml}"
     # --- critical paths ----------------------------------------------------
     odm_mb=$(git -C "$repo_dir" merge-base "$odm_base_ref" "$odm_head_ref") \
         || die 2 "PR ${slug}#${pr}: no merge base with $odm_base"
-    git -C "$repo_dir" diff --no-renames --name-only "$odm_mb" "$odm_head_ref" \
-        > "$odm_work/files" || die 2 "diff of ${slug}#${pr} not computed"
+    # -z: raw names. Without it git prints a name with a non-ASCII byte or a
+    # quote in C quotes, and a quoted line would match no critical path.
+    git -C "$repo_dir" diff --no-renames --name-only -z "$odm_mb" \
+        "$odm_head_ref" > "$odm_work/files" || die 2 "diff of ${slug}#${pr} not computed"
     odm_rc=0
     python3 -I "$script_dir/scripts/forge/critical_paths.py" --contract "$CRITICAL_PATHS" \
-        match "$repo" < "$odm_work/files" > "$odm_work/critical" || odm_rc=$?
+        match --null "$repo" < "$odm_work/files" > "$odm_work/critical" || odm_rc=$?
     case "$odm_rc" in
         0) : ;;
         1)
