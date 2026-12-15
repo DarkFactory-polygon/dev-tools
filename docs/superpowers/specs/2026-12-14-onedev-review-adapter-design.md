@@ -229,3 +229,45 @@ State lives on the forge, so a crash loses nothing. The idea as stated wins
 when one operator sits at one machine and wants the result in one sitting;
 then a synchronous wrapper over steps 1 and 2 is enough and no daemon is
 needed. Separate spec once this one is merged.
+
+## 11. As built (step 2, 2026-12-15)
+
+Differences from the sections above, with the reason for each.
+
+- **No host map.** §4 planned `contracts/forge-hosts/v1/hosts.env`. Built
+  instead: a GitHub origin is matched first by the same literal patterns as
+  before; any other origin is accepted only if it is a project of the server
+  named in the reviewer's env file (`REVIEW_ONEDEV_ENV`). A review of a GitHub
+  pull request still cannot be routed to another forge's rules, the LAN
+  address stays out of the repository, and there is no second list to keep in
+  step with the env file.
+- **A verdict line of our own.** OneDev 17.2.11 (source,
+  `DefaultPullRequestReviewService.reconcileReviews`) answers the question §6
+  left open: a push sets the reviewer's record back to `PENDING` and keeps
+  its update, so the earlier state is gone from the forge. `forge_publish`
+  therefore appends `<!-- onedev-review-verdict state=<S> head=<sha> -->` to
+  the comment. The state is read from the record while it stands on that
+  head; from the line only when the head is no longer current. A line on the
+  current head without its record is a failed publish and is not a verdict.
+  This is the one place where state comes from text the agent wrote; it can
+  only restrict the agent's own next round.
+- **One record per reviewer.** The forge refuses a review on anything but the
+  latest update (HTTP 406), which is the head binding; `forge_publish` also
+  checks it itself and reads the record back.
+- **A sixth function, `forge_git`.** The driver's refresh of the base branch
+  needs the token on a private server. The token is passed in the environment
+  of that one git call and in a curl config on stdin, never in an argument
+  list and never to the kit or the reviewer process.
+- **The budget ledger is keyed by forge**, so that same-named projects on two
+  forges do not share a budget.
+- **The clone's `origin` must be the OneDev project.** A clone whose `origin`
+  is GitHub and whose OneDev remote has another name is reviewed as GitHub.
+  For the live acceptance: a separate clone, or `FLEET_ROOT` pointing at a
+  directory of OneDev-origin clones.
+
+Measured against the live server, read-only, with the author's own token:
+`forge_login`, `forge_pr_facts` (including the own-pull-request refusal),
+`forge_pr_facts head`, `forge_past_reviews` on a pull request without
+verdicts. Not exercised live: creating a comment, approve and
+request-for-changes, deleting a comment. Those are the live acceptance of §8
+and need the owner's command.

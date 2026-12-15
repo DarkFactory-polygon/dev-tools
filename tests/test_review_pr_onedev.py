@@ -1,0 +1,403 @@
+"""review-pr.sh against a OneDev origin (scripts/forge/onedev.sh).
+
+The forge is a fake: `curl` in PATH is a stub that answers the handful of
+REST routes the layer uses from a JSON state file and records every change in
+it. No network, no real token. The driver, the kit stub and the git plumbing
+are the same as in test_review_pr.py.
+"""
+
+from __future__ import annotations
+
+import json
+import stat
+from pathlib import Path
+
+import pytest
+
+from tests.test_review_pr import LOCAL_SH_FP_STUB, Fleet, _git
+
+SERVER = "http://onedev.test:6610"
+PROJECT = "team/demo"
+TOKEN = "stub-token-not-a-secret"
+REVIEWER = {"id": 6, "name": "reviewer-bot"}
+AUTHOR_ID = 8
+VERDICT_LINE = "<!-- onedev-review-verdict state={state} head={head} -->"
+
+CURL_STUB = r'''#!/usr/bin/env python3
+"""Fake OneDev REST API behind the `curl` command line the layer uses."""
+import json
+import os
+import sys
+import urllib.parse
+
+args = sys.argv[1:]
+with open(os.environ["OD_STUB_LOG"], "a") as log:
+    log.write(json.dumps(args) + "\n")
+state_path = os.environ["OD_STUB_STATE"]
+with open(state_path) as fh:
+    state = json.load(fh)
+
+
+def refuse(code: int) -> None:
+    sys.stderr.write(f"curl: (22) The requested URL returned error: {code}\n")
+    sys.exit(22)
+
+
+method, url, query, body = "GET", args[-1], {}, None
+config = sys.stdin.read() if "-K" in args else ""
+for i, arg in enumerate(args):
+    if arg == "-X":
+        method = args[i + 1]
+    elif arg == "--data-urlencode":
+        key, _, value = args[i + 1].partition("=")
+        query[key] = value
+    elif arg == "--data-binary":
+        value = args[i + 1]
+        body = open(value[1:]).read() if value.startswith("@") else value
+if f'Authorization: Bearer {state["token"]}' not in config:
+    refuse(401)
+path = urllib.parse.urlparse(url).path.removeprefix("/~api")
+parts = [p for p in path.split("/") if p]
+pr = state["pr"]
+latest = max(state["updates"], key=lambda u: u["id"])
+out = None
+if method == "GET" and parts == ["users", "me"]:
+    out = state["me"]
+elif method == "GET" and parts == ["pulls"]:
+    want = f'"Target Project" is "{state["project"]}" and "Number" is "{pr["number"]}"'
+    out = [pr] if query.get("query") == want else []
+elif method == "GET" and parts[:1] == ["pulls"] and len(parts) == 3:
+    if int(parts[1]) != pr["id"] or parts[2] not in ("updates", "reviews", "comments"):
+        refuse(404)
+    out = state[parts[2]]
+elif method == "POST" and parts == ["pull-request-comments"]:
+    comment = json.loads(body)
+    if comment["userId"] != state["me"]["id"] or comment["requestId"] != pr["id"]:
+        refuse(403)
+    comment["id"] = 1 + max([c["id"] for c in state["comments"]], default=100)
+    state["comments"].append(comment)
+    out = comment["id"]
+elif method == "DELETE" and parts[:1] == ["pull-request-comments"]:
+    if state.get("fail_delete"):
+        refuse(500)
+    state["comments"] = [c for c in state["comments"] if c["id"] != int(parts[1])]
+elif method == "POST" and parts[:1] == ["pulls"] and len(parts) == 3:
+    status = {"approve": "APPROVED", "request-for-changes": "REQUESTED_FOR_CHANGES"}
+    if parts[2] not in status or state.get("fail_review"):
+        refuse(500)
+    if int(parts[1]) != latest["id"]:
+        refuse(406)
+    mine = [r for r in state["reviews"] if r["userId"] == state["me"]["id"]]
+    if not mine:
+        mine = [{"requestId": pr["id"], "userId": state["me"]["id"]}]
+        state["reviews"].append(mine[0])
+    if not state.get("drop_review"):
+        mine[0].update(updateId=latest["id"], status=status[parts[2]])
+else:
+    refuse(404)
+with open(state_path, "w") as fh:
+    json.dump(state, fh)
+if out is not None:
+    print(json.dumps(out))
+'''
+
+
+class OneDevFleet(Fleet):
+    """The synthetic fleet with `demo` hosted on a fake OneDev server."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        super().__init__(tmp_path)
+        # OneDev publishes a PR head as refs/pulls/<N>/head; the GitHub ref
+        # is removed so that a fetch of the wrong name cannot pass.
+        _git("update-ref", "refs/pulls/7/head", self.head_sha, cwd=self.origin)
+        _git("update-ref", "-d", "refs/pull/7/head", cwd=self.origin)
+        url = f"{SERVER}/{PROJECT}"
+        _git("remote", "set-url", "origin", url, cwd=self.repo)
+        _git("config", f"url.{self.origin}.insteadOf", url, cwd=self.repo)
+        self.profile = tmp_path / "reviewer.env"
+        self.write_profile()
+        self.state_path = tmp_path / "onedev-state.json"
+        self.curl_log = tmp_path / "curl.log"
+        self.write_state()
+        curl = self.stub_bin / "curl"
+        curl.write_text(CURL_STUB)
+        curl.chmod(curl.stat().st_mode | stat.S_IXUSR)
+
+    def write_profile(self, login: str = REVIEWER["name"], url: str = SERVER) -> None:
+        self.profile.write_text(
+            f"ONEDEV_SERVER_URL={url}\n"
+            f"export ONEDEV_ACCESS_TOKEN='{TOKEN}'\n"
+            f"ONEDEV_LOGIN={login}\n"
+        )
+
+    def write_state(self, **changes: object) -> None:
+        state: dict[str, object] = {
+            "token": TOKEN,
+            "project": PROJECT,
+            "me": dict(REVIEWER),
+            "pr": {
+                "id": 31,
+                "number": 7,
+                "status": "OPEN",
+                "targetBranch": "master",
+                "submitterId": AUTHOR_ID,
+            },
+            "updates": [{"id": 50, "headCommitHash": self.head_sha, "requestId": 31}],
+            "reviews": [],
+            "comments": [],
+        }
+        state.update(changes)
+        self.state_path.write_text(json.dumps(state))
+
+    def state(self) -> dict:
+        return json.loads(self.state_path.read_text())
+
+    def env(self, **extra: str) -> dict[str, str]:
+        env = super().env(
+            REVIEW_ONEDEV_ENV=str(self.profile),
+            OD_STUB_STATE=str(self.state_path),
+            OD_STUB_LOG=str(self.curl_log),
+        )
+        env.update(extra)
+        return env
+
+    def kit_calls(self) -> str:
+        return self.local_log.read_text() if self.local_log.exists() else ""
+
+    def verdict_comment(self, state: str, head: str, comment_id: int = 90) -> dict:
+        marker = f"<!-- codex-terminal-review head={head} fp={'a' * 64} -->"
+        line = VERDICT_LINE.format(state=state, head=head)
+        return {
+            "id": comment_id,
+            "userId": REVIEWER["id"],
+            "requestId": 31,
+            "content": f"body\n{marker}\n\n{line}",
+        }
+
+
+@pytest.fixture
+def od(tmp_path: Path) -> OneDevFleet:
+    return OneDevFleet(tmp_path)
+
+
+def test_clean_verdict_is_a_comment_plus_an_approval(od: OneDevFleet) -> None:
+    res = od.run("demo", "7")
+    assert res.returncode == 0, res.stderr
+    state = od.state()
+    (comment,) = state["comments"]
+    assert comment["userId"] == REVIEWER["id"]
+    assert "stub verdict body" in comment["content"]
+    assert f"<!-- codex-terminal-review head={od.head_sha}" in comment["content"]
+    assert (
+        comment["content"]
+        .rstrip()
+        .endswith(VERDICT_LINE.format(state="APPROVED", head=od.head_sha))
+    )
+    assert state["reviews"] == [
+        {"requestId": 31, "userId": 6, "updateId": 50, "status": "APPROVED"}
+    ]
+    assert f"published: --approve on {PROJECT}#7" in res.stdout
+    assert od.gh_calls() == ""
+
+
+def test_findings_request_changes(od: OneDevFleet) -> None:
+    res = od.run("demo", "7", REVIEW_STUB_EXIT="1")
+    assert res.returncode == 1, res.stderr
+    state = od.state()
+    assert state["reviews"][0]["status"] == "REQUESTED_FOR_CHANGES"
+    assert (
+        VERDICT_LINE.format(state="CHANGES_REQUESTED", head=od.head_sha)
+        in (state["comments"][0]["content"])
+    )
+
+
+def test_token_never_reaches_an_argument_list(od: OneDevFleet) -> None:
+    res = od.run("demo", "7")
+    assert res.returncode == 0, res.stderr
+    assert od.curl_log.read_text()
+    assert TOKEN not in od.curl_log.read_text()
+    assert TOKEN not in res.stdout + res.stderr
+
+
+def test_wrong_account_refuses_before_the_reviewer_runs(od: OneDevFleet) -> None:
+    """The token belongs to another account than the profile names."""
+    od.write_state(me={"id": 5, "name": "someone-else"})
+    res = od.run("demo", "7")
+    assert res.returncode == 2
+    assert "expected 'reviewer-bot'" in res.stderr
+    assert od.kit_calls() == ""
+    assert od.state()["comments"] == []
+
+
+def test_review_login_env_must_agree_with_the_profile(od: OneDevFleet) -> None:
+    res = od.run("demo", "7", REVIEW_LOGIN="another-bot")
+    assert res.returncode == 2
+    assert "differs from ONEDEV_LOGIN" in res.stderr
+    assert od.kit_calls() == ""
+
+
+def test_origin_of_another_server_refuses(od: OneDevFleet) -> None:
+    od.write_profile(url="http://other.test:6610")
+    res = od.run("demo", "7")
+    assert res.returncode == 2
+    assert "neither GitHub nor a project of" in res.stderr
+    assert not od.curl_log.exists()
+
+
+def test_without_a_profile_a_foreign_origin_is_the_old_refusal(
+    od: OneDevFleet,
+) -> None:
+    res = od.run("demo", "7", REVIEW_ONEDEV_ENV="")
+    assert res.returncode == 2
+    assert "does not look like GitHub" in res.stderr
+
+
+@pytest.mark.parametrize(
+    "key", ["ONEDEV_SERVER_URL", "ONEDEV_ACCESS_TOKEN", "ONEDEV_LOGIN"]
+)
+def test_incomplete_profile_refuses(od: OneDevFleet, key: str) -> None:
+    kept = [ln for ln in od.profile.read_text().splitlines() if key not in ln]
+    od.profile.write_text("\n".join(kept) + "\n")
+    res = od.run("demo", "7")
+    assert res.returncode == 2
+    assert f"has no {key}" in res.stderr
+
+
+def test_profile_is_parsed_not_executed(od: OneDevFleet) -> None:
+    marker = od.tmp / "executed"
+    od.profile.write_text(od.profile.read_text() + f"touch {marker}\n")
+    res = od.run("demo", "7")
+    assert res.returncode == 0, res.stderr
+    assert not marker.exists()
+
+
+def test_reviewer_who_submitted_the_pr_refuses(od: OneDevFleet) -> None:
+    state = od.state()
+    state["pr"]["submitterId"] = REVIEWER["id"]
+    od.write_state(pr=state["pr"])
+    res = od.run("demo", "7")
+    assert res.returncode == 2
+    assert "not independent" in res.stderr
+    assert od.kit_calls() == ""
+
+
+def test_closed_pr_refuses(od: OneDevFleet) -> None:
+    state = od.state()
+    state["pr"]["status"] = "MERGED"
+    od.write_state(pr=state["pr"])
+    res = od.run("demo", "7")
+    assert res.returncode == 2
+    assert "is not open (state=MERGED)" in res.stderr
+
+
+def test_failed_review_call_takes_the_comment_back(od: OneDevFleet) -> None:
+    od.write_state(fail_review=True)
+    res = od.run("demo", "7")
+    assert res.returncode == 2
+    assert "review publish failed" in res.stderr
+    assert od.state()["comments"] == []
+    assert od.state()["reviews"] == []
+
+
+def test_review_record_is_read_back(od: OneDevFleet) -> None:
+    """Both calls answered 200, but the record did not change: not published."""
+    od.write_state(drop_review=True)
+    res = od.run("demo", "7")
+    assert res.returncode == 2
+    assert "review record was not found" in res.stderr
+
+
+def test_head_moved_on_the_forge_aborts(od: OneDevFleet) -> None:
+    """A newer update appeared after the head was fetched: nothing is posted."""
+    od.write_state(
+        updates=[
+            {"id": 50, "headCommitHash": od.head_sha, "requestId": 31},
+            {"id": 51, "headCommitHash": "b" * 40, "requestId": 31},
+        ]
+    )
+    res = od.run("demo", "7")
+    assert res.returncode != 0
+    assert od.state()["comments"] == []
+    assert od.state()["reviews"] == []
+
+
+def test_published_approve_is_inherited_and_closes_the_round(
+    od: OneDevFleet,
+) -> None:
+    """The pair comment + record reads back as the verdict it was published as:
+    the same input inherits it without a second publication, and a forced
+    fresh round is the owner's decision (exit 6)."""
+    od.write_kit(LOCAL_SH_FP_STUB)
+    fp = {"REVIEW_STUB_FP": "f" * 64}
+    assert od.run("demo", "7", **fp).returncode == 0
+    res = od.run("demo", "7", **fp)
+    assert res.returncode == 0, res.stderr
+    assert len(od.state()["comments"]) == 1
+    res = od.run("demo", "7", "--fresh", **fp)
+    assert res.returncode == 6, res.stderr
+    assert len(od.state()["comments"]) == 1
+
+
+def test_stop_rule_survives_the_reset_of_an_approval(od: OneDevFleet) -> None:
+    """A push turns the record back to PENDING; the earlier approve still counts."""
+    old = "c" * 40
+    od.write_state(
+        updates=[
+            {"id": 49, "headCommitHash": old, "requestId": 31},
+            {"id": 50, "headCommitHash": od.head_sha, "requestId": 31},
+        ],
+        reviews=[{"requestId": 31, "userId": 6, "updateId": 49, "status": "PENDING"}],
+        comments=[od.verdict_comment("APPROVED", old)],
+    )
+    res = od.run("demo", "7")
+    assert res.returncode == 6, res.stderr
+    assert od.kit_calls() == ""
+
+
+def test_changes_requested_before_a_push_do_not_block_the_next_round(
+    od: OneDevFleet,
+) -> None:
+    old = "c" * 40
+    od.write_state(
+        updates=[
+            {"id": 49, "headCommitHash": old, "requestId": 31},
+            {"id": 50, "headCommitHash": od.head_sha, "requestId": 31},
+        ],
+        reviews=[{"requestId": 31, "userId": 6, "updateId": 49, "status": "PENDING"}],
+        comments=[od.verdict_comment("CHANGES_REQUESTED", old)],
+    )
+    res = od.run("demo", "7")
+    assert res.returncode == 0, res.stderr
+    assert od.state()["reviews"][0] == {
+        "requestId": 31,
+        "userId": 6,
+        "updateId": 50,
+        "status": "APPROVED",
+    }
+
+
+def test_comment_without_its_record_is_not_a_verdict(od: OneDevFleet) -> None:
+    """A failed publish left an "approve" comment on the current head."""
+    od.write_state(comments=[od.verdict_comment("APPROVED", od.head_sha)])
+    res = od.run("demo", "7")
+    assert res.returncode == 0, res.stderr
+    assert od.state()["reviews"][0]["status"] == "APPROVED"
+
+
+def test_verdict_line_of_another_account_is_ignored(od: OneDevFleet) -> None:
+    old = "c" * 40
+    forged = od.verdict_comment("APPROVED", old) | {"userId": AUTHOR_ID}
+    od.write_state(
+        updates=[
+            {"id": 49, "headCommitHash": old, "requestId": 31},
+            {"id": 50, "headCommitHash": od.head_sha, "requestId": 31},
+        ],
+        comments=[forged],
+    )
+    assert od.run("demo", "7").returncode == 0
+
+
+def test_budget_ledger_is_kept_per_forge(od: OneDevFleet) -> None:
+    assert od.run("demo", "7").returncode == 0
+    ledgers = sorted(p.name for p in (od.tmp / "review-budget").iterdir())
+    assert ledgers == ["onedev_team_demo-7.log"]

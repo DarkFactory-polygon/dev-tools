@@ -3252,6 +3252,7 @@ FORGE_FUNCTIONS = (
     "forge_fetch_head",
     "forge_past_reviews",
     "forge_publish",
+    "forge_git",
 )
 
 
@@ -3270,11 +3271,16 @@ def test_forge_calls_live_only_in_the_forge_layer() -> None:
     a second forge is plugged into (design 2026-12-14, step 1)."""
     root = Path(__file__).parents[1]
     driver = _code_lines(root / "review-pr.sh")
-    assert '. "$script_dir/scripts/forge/github.sh"' in driver
+    stripped = [line.strip() for line in driver]
+    for name in ("github", "onedev"):
+        assert f'. "$script_dir/scripts/forge/{name}.sh"' in stripped
     for line in driver:
         assert not re.search(r"\bgh(_r)?\s+(api|pr|repo)\b", line), line
         assert "pull/$pr/head" not in line, line
-    layer = "\n".join(_code_lines(root / "scripts" / "forge" / "github.sh"))
+        assert not re.search(r"(?<![\w.-])curl\s", line), line
     for name in FORGE_FUNCTIONS:
-        assert f"{name}() {{" in layer, name
         assert any(re.search(rf"\b{name}\b", line) for line in driver), name
+    for forge in ("github", "onedev"):
+        layer = "\n".join(_code_lines(root / "scripts" / "forge" / f"{forge}.sh"))
+        for name in FORGE_FUNCTIONS:
+            assert f"{name}() {{" in layer, (forge, name)
