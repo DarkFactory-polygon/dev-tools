@@ -330,7 +330,15 @@ ${slug}#${pr}: label '$odm_label' appeared after the checks — a human merges i
     [ "$odm_base_now" = "$odm_base_tip" ] || die 4 "PR ${slug}#${pr}: \
 $odm_base moved to '$odm_base_now' after the checks (was $odm_base_tip) — \
 nothing merged, run again"
-    od_api POST "/pulls/$odm_id/merge" > /dev/null \
+    # The server takes the request body as the commit message of the merge
+    # and writes an EMPTY message when there is none (measured 2026-12-15 on
+    # the first real merge). The message is the title and the number.
+    odm_title=$(printf '%s' "$odm_pr" | jq -r '.title // ""' | head -1)
+    [ -n "$odm_title" ] || die 2 "PR ${slug}#${pr} has no title — no commit \
+message for the merge"
+    printf '%s (#%s)\n' "$odm_title" "$pr" > "$odm_work/message"
+    od_api POST "/pulls/$odm_id/merge" -H "Content-Type: application/json" \
+        --data-binary "@$odm_work/message" > /dev/null \
         || die 4 "merge of ${slug}#${pr} rejected (head under verification: \
 $head_oid)"
     odm_after=$(od_pr | jq -r .status) || odm_after=""
