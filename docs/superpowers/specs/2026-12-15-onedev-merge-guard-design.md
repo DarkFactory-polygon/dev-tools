@@ -359,3 +359,16 @@ returns `jobName`, `status`, `commitHash` and `refName`, and the build of a
 pull request runs on `refs/pulls/<n>/merge`, the merge preview, not on the
 head. So the script cannot bind the build to the head by comparing hashes;
 the binding is the server's (§10.1).
+
+### 10.4 Scope attestation counts as a verdict (live acceptance, 2026-12-15)
+
+Found on the first real candidate, pull request 8 of `discovery` (docs
+only): `review-pr.sh` published a scope attestation as an approval, with the
+marker `ai-prosto-scope-review` and no `codex-terminal-review`, and the
+merge script would have answered "no approving verdict". On GitHub such a
+pull request is merged by an agent: the attestation closes the review step
+together with the required checks. The OneDev script now accepts the
+attestation marker for the current head in place of the verdict marker; the
+pair with the account's approval record and our verdict line is still
+required. A docs-only pull request is therefore merged without a model
+review, as on GitHub; that is the rule of the scope router, not a new one.

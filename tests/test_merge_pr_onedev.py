@@ -457,6 +457,39 @@ def test_earlier_unrelated_comments_do_not_hide_the_verdict(mf: MergeFleet) -> N
     assert mf.merge().returncode == 0
 
 
+def _attestation(mf: MergeFleet, head: str, kind: str = "prose-only") -> dict:
+    """What review-pr.sh published on a docs-only pull request (live, 2026-12-15)."""
+    comment = mf.verdict_comment("APPROVED", head)
+    scope = f"<!-- ai-prosto-scope-review version=1 kind={kind} head={head} -->"
+    line = comment["content"].splitlines()[-1]
+    comment["content"] = f"## Automated scope attestation\n\n{scope}\n\n\n{line}"
+    return comment
+
+
+@pytest.mark.parametrize("kind", ["prose-only", "kit-filtered"])
+def test_scope_attestation_counts_as_a_verdict(mf: MergeFleet, kind: str) -> None:
+    mf.ready(comments=[_attestation(mf, mf.head_sha, kind)])
+    assert mf.merge().returncode == 0
+
+
+def test_scope_attestation_for_another_head_does_not_count(mf: MergeFleet) -> None:
+    comment = _attestation(mf, "1" * 40)
+    line = f"<!-- onedev-review-verdict state=APPROVED head={mf.head_sha} -->"
+    comment["content"] = comment["content"].rsplit("\n", 1)[0] + "\n" + line
+    mf.ready(comments=[comment])
+    assert mf.merge().returncode == 3
+    assert_not_merged(mf)
+
+
+def test_bare_verdict_line_without_a_driver_marker_does_not_count(
+    mf: MergeFleet,
+) -> None:
+    line = f"<!-- onedev-review-verdict state=APPROVED head={mf.head_sha} -->"
+    mf.ready(comments=[{"id": 90, "userId": 6, "requestId": 31, "content": line}])
+    assert mf.merge().returncode == 3
+    assert_not_merged(mf)
+
+
 def test_verdict_for_an_older_head_is_not_enough(mf: MergeFleet) -> None:
     mf.ready(comments=[mf.verdict_comment("APPROVED", "1" * 40)])
     assert mf.merge().returncode == 3
