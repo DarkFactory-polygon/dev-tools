@@ -1,0 +1,51 @@
+# Critical paths: a pull request that changes one of them needs the human
+# (owner decision 2026-12-14, list approved the same day; design
+# docs/superpowers/specs/2026-12-15-onedev-merge-guard-design.md §4.1).
+#
+# Source of truth. The forge's own path rule is configured from this file
+# (`critical_paths.py render`) and compared with it (`critical_paths.py
+# check`). Pattern grammar: `**` any run of characters, `*` any run without
+# `/`, `?` one character other than `/`; everything else is literal.
+#
+# Keyed by repository name. The architecture spec has no path yet.
+
+label = "human-merge-required"
+
+[repo.discovery]
+paths = [
+    # Pinned vendored copies of other repositories' contracts.
+    "src/discovery/contract/**",
+    "src/discovery/darkfactory/**",
+    # Decide whose merge counts as approval of a brief.
+    "src/discovery/approval.py",
+    "src/discovery/approval_policy_source.env",
+    "src/discovery_forge/**",
+    # The checks that keep the vendored copies honest.
+    "tools/check_vendor.py",
+    "tools/check_df_config_vendor.py",
+    "tools/vendor_pull.py",
+    # Shared fleet profiles and the vendored review kit.
+    "profiles/**",
+    "scripts/review/**",
+    ".github/codex/**",
+    # The gates themselves.
+    ".onedev-buildspec.yml",
+    ".github/workflows/**",
+    ".github/CODEOWNERS",
+]
+
+[repo.discovery-toolkit]
+paths = [
+    # The brief contract and the linter that enforces it.
+    "DISCOVERY-BRIEF-CONTRACT.md",
+    "gate_check.py",
+    # Frames are vendored into discovery.
+    ".claude/skills/discovery-interview/contract.md",
+    ".claude/skills/discovery-interview/frames/**",
+    "profiles/**",
+    "scripts/review/**",
+    ".github/codex/**",
+    ".onedev-buildspec.yml",
+    ".github/workflows/**",
+    ".github/CODEOWNERS",
+]

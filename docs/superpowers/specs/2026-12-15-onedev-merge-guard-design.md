@@ -1,7 +1,7 @@
 # Critical-path check and merge guard on OneDev: design
 
-Date: 2026-12-15. Status: draft for the owner's review. Nothing here is
-built or configured. Follows `2026-12-14-onedev-review-adapter-design.md`
+Date: 2026-12-15. Status: accepted by the owner on 2026-12-15 (merged, §8
+answered). Built so far: step 1 of §6. Follows `2026-12-14-onedev-review-adapter-design.md`
 (the review half, live since 2026-12-15).
 
 Markers: **[measured]** seen on the project's OneDev 17.2.11;
@@ -225,6 +225,11 @@ No protection is tested by attempting a real forbidden merge.
    list; no such token is stored for agents.
 4. **`discovery-toolkit`**: its branch protection was never verified.
    Include it in step 2, or keep the pilot to `discovery`?
+
+**Answered by the owner on 2026-12-15: yes to all four proposals.** The
+author's account may merge after another agent's approval; the build
+requirement is strict; the owner runs `check` by hand; the first step covers
+`discovery` only.
 
 ## 9. Out of scope, named so it is not lost
 
