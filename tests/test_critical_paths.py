@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-import critical_paths as cp
+from scripts.forge import critical_paths as cp
 
 TOKEN = "stub-token-not-a-secret"
 
@@ -108,6 +108,29 @@ def test_match_reads_stdin(
 
     monkeypatch.setattr("sys.stdin", io.StringIO("README.md\nprofiles/a.toml\n\n"))
     assert run(capsys, "match", "discovery")[:2] == (1, "profiles/a.toml\n")
+
+
+def test_match_null_reads_raw_names(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`git diff -z` names: not quoted, may hold a newline or bad bytes."""
+    import io
+
+    raw = "README.md\0profiles/ф.toml\0profiles/a\nb\0".encode() + b"profiles/\xff\0"
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(raw)))
+    code, out, _ = run(capsys, "match", "--null", "discovery")
+    assert code == 1
+    assert out == "profiles/ф.toml\nprofiles/a\nb\nprofiles/\\xff\n"
+
+
+def test_git_quoted_name_does_not_match_by_line(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Why the merge script must pass `-z` and `--null`: this is the miss."""
+    import io
+
+    monkeypatch.setattr("sys.stdin", io.StringIO('"profiles/\\321\\204.toml"\n'))
+    assert run(capsys, "match", "discovery")[0] == 0
 
 
 def test_unlisted_repository_is_an_error_not_a_clean_answer(

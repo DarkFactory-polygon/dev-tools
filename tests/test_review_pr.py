@@ -3281,7 +3281,17 @@ def test_forge_calls_live_only_in_the_forge_layer() -> None:
         assert not re.search(r"(?<![\w.-])curl\s", line), line
     for name in FORGE_FUNCTIONS:
         assert any(re.search(rf"\b{name}\b", line) for line in driver), name
+    # The OneDev layer is two files: onedev.sh sources onedev-api.sh, the
+    # half the merge script shares (trust chain of the merge, 2026-12-15).
+    files = {"github": ["github.sh"], "onedev": ["onedev-api.sh", "onedev.sh"]}
+    assert '. "$script_dir/scripts/forge/onedev-api.sh"' in _code_lines(
+        root / "scripts" / "forge" / "onedev.sh"
+    )
     for forge in ("github", "onedev"):
-        layer = "\n".join(_code_lines(root / "scripts" / "forge" / f"{forge}.sh"))
+        layer = "\n".join(
+            line
+            for f in files[forge]
+            for line in _code_lines(root / "scripts" / "forge" / f)
+        )
         for name in FORGE_FUNCTIONS:
             assert f"{name}() {{" in layer, (forge, name)

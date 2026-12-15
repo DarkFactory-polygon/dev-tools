@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.test_review_pr import _git
 from tests.test_review_pr_onedev import AUTHOR_ID, PROJECT, REVIEWER, TOKEN, OneDevFleet
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -358,6 +359,29 @@ def test_critical_path_without_a_label_definition_still_refuses(mf: MergeFleet) 
     res = mf.merge()
     assert res.returncode == 3
     assert "could not be added" in res.stderr
+
+
+@pytest.mark.parametrize(
+    "name", ["contracts/ф.py", 'contracts/a"b.py', "contracts/a\tb.py"]
+)
+def test_critical_path_with_a_name_git_would_quote(mf: MergeFleet, name: str) -> None:
+    """git prints such a name in C quotes unless asked for raw names; the
+    quoted form matches no pattern and the pull request would be merged."""
+    seed = mf.tmp / "seed"
+    (seed / "contracts").mkdir()
+    (seed / name).write_text("x\n")
+    _git("add", ".", cwd=seed)
+    _git("commit", "-m", "odd name", cwd=seed)
+    head = _git("rev-parse", "HEAD", cwd=seed)
+    _git("push", "-q", "origin", "HEAD:refs/pulls/7/head", cwd=seed)
+    mf.ready(
+        updates=[{"id": 50, "headCommitHash": head, "requestId": 31}],
+        comments=[mf.verdict_comment("APPROVED", head)],
+    )
+    res = mf.merge()
+    assert res.returncode == 3, res.stderr
+    assert "touches critical path(s)" in res.stderr
+    assert_not_merged(mf)
 
 
 def test_repository_missing_from_the_list_is_refused(mf: MergeFleet) -> None:
