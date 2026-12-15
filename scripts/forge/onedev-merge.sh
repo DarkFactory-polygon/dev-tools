@@ -135,7 +135,8 @@ forge_build_status() {
 # Ids of the accounts whose approval is a verdict of ours on the
 # head $2 of pull request id $1: an APPROVED record on the latest update, by
 # an account other than the submitter $3, with a comment of the same account
-# that carries both the driver's marker and our verdict line for that head.
+# that carries the driver's marker (of a verdict or of a scope attestation)
+# and our verdict line for that head.
 forge_verdict_approvers() {
     _odm_updates=$(od_api GET "/pulls/$1/updates") || return 1
     _odm_reviews=$(od_api GET "/pulls/$1/reviews") || return 1
@@ -145,6 +146,12 @@ forge_verdict_approvers() {
         --argjson comments "$_odm_comments" '
         ($updates | max_by(.id)) as $latest
         | ("<!-- codex-terminal-review head=" + $head + " fp=") as $marker
+        # A pull request of prose only gets a scope attestation instead of a
+        # model verdict (review-pr.sh publishes it as an approval too). It
+        # counts here as it does for merge-pr.sh on GitHub: together with the
+        # required build.
+        | ("<!-- ai-prosto-scope-review version=[0-9]+ kind=[a-z-]+ head="
+           + $head + " -->") as $scope
         | $reviews[]
         | select(.status == "APPROVED" and .updateId == $latest.id
                  and $latest.headCommitHash == $head
@@ -159,7 +166,8 @@ forge_verdict_approvers() {
         | select($last != null and ($last.lines | length) == 1
                  and $last.lines[0].captures[0].string == "APPROVED"
                  and $last.lines[0].captures[1].string == $head
-                 and ($last.body | contains($marker)))
+                 and (($last.body | contains($marker))
+                      or ($last.body | test($scope))))
         | $who'
 }
 
