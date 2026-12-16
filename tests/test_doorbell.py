@@ -267,3 +267,114 @@ def test_second_instance_does_not_get_the_lock(tmp_path: Path) -> None:
     with db.single_instance(tmp_path) as first:
         with db.single_instance(tmp_path) as second:
             assert first and not second
+
+
+class OneDevRun(FakeRun):
+    """Also answers `onedev-pending.sh` with the given lines."""
+
+    def __init__(self, pending: str, codes: list[int] | None = None) -> None:
+        super().__init__([], codes)
+        self.pending = pending
+        self.pending_code = 0
+
+    def __call__(
+        self, argv: list[str], timeout: int
+    ) -> subprocess.CompletedProcess[str]:
+        if argv[-2].endswith("onedev-pending.sh"):
+            self.calls.append(argv)
+            return subprocess.CompletedProcess(argv, self.pending_code, self.pending)
+        return super().__call__(argv, timeout)
+
+    @property
+    def reviews(self) -> list[list[str]]:
+        return [call for call in self.scripts if "review-pr.sh" in " ".join(call)]
+
+
+def _onedev_settings(tmp_path: Path, dry_run: bool = False) -> Any:
+    fleet = tmp_path / "onedev-fleet"
+    (fleet / "devtools" / ".git").mkdir(parents=True, exist_ok=True)
+    return db.Settings(
+        root=tmp_path,
+        repos=[
+            db.Repo(git_dir="devtools", slug="org/dev-tools"),
+            db.Repo(git_dir="absent", slug="org/absent"),
+        ],
+        reviewer="bot",
+        state_file=tmp_path / "state.json",
+        dry_run=dry_run,
+        onedev_root=fleet,
+        onedev_env=tmp_path / "agent-profile",
+    )
+
+
+def test_onedev_review_runs_against_the_onedev_clone(tmp_path: Path) -> None:
+    run = OneDevRun(f"8 {HEAD}\n", codes=[0, 0])
+    settings = _onedev_settings(tmp_path)
+    report, failed = db.tick(settings, run, None)
+    env = [
+        "env",
+        f"FLEET_ROOT={settings.onedev_root}",
+        f"REVIEW_ONEDEV_ENV={settings.onedev_env}",
+    ]
+    listing = [c for c in run.calls if c[-2].endswith("onedev-pending.sh")]
+    assert [c[-1] for c in listing] == ["devtools"]  # no clone, no question
+    assert listing[0][:3] == env
+    first, second = run.reviews
+    assert first[:7] == [*env, "sh", str(db.HERE / "review-pr.sh"), "devtools", "8"]
+    assert first[7:9] == ["--dry-run", "--write-verdict"]
+    assert second[7] == "--use-verdict" and second[8] == first[9]
+    assert not failed and "onedev devtools#8" in report[0]
+
+    again = OneDevRun(f"8 {HEAD}\n")
+    assert db.tick(settings, again, None) == ([], False)
+    assert again.reviews == []
+
+
+def test_onedev_head_is_part_of_the_key(tmp_path: Path) -> None:
+    settings = _onedev_settings(tmp_path)
+    db.tick(settings, OneDevRun(f"8 {HEAD}\n", codes=[0, 0]), None)
+    moved = OneDevRun(f"8 {'b' * 40}\n", codes=[1, 1])
+    report, _ = db.tick(settings, moved, None)
+    assert len(moved.reviews) == 2 and "request-changes published" in report[0]
+
+
+def test_onedev_dry_run_reviews_nothing(tmp_path: Path) -> None:
+    run = OneDevRun(f"8 {HEAD}\n")
+    report, failed = db.tick(_onedev_settings(tmp_path, dry_run=True), run, None)
+    assert run.reviews == [] and not failed
+    assert report == [f"would review onedev devtools#8 at {HEAD[:12]}"]
+    assert not (tmp_path / "state.json").exists()
+
+
+@pytest.mark.parametrize(
+    "answer", ["8\n", f"x {HEAD}\n", f"8 {HEAD} extra\n", f"8 {HEAD[:-1]}\n"]
+)
+def test_unreadable_onedev_answer_reviews_nothing(tmp_path: Path, answer: str) -> None:
+    """A line of the forge never reaches a command line unparsed."""
+    run = OneDevRun(answer)
+    report, failed = db.tick(_onedev_settings(tmp_path), run, None)
+    assert failed and "unreadable" in report[0]
+    assert run.reviews == []
+
+
+def test_failed_onedev_listing_is_an_error_not_silence(tmp_path: Path) -> None:
+    run = OneDevRun("")
+    run.pending_code = 4
+    report, failed = db.tick(_onedev_settings(tmp_path), run, None)
+    assert failed and "onedev-pending.sh failed for devtools" in report[0]
+
+
+def test_without_onedev_flags_the_forge_is_not_asked(tmp_path: Path) -> None:
+    run = OneDevRun(f"8 {HEAD}\n")
+    db.tick(_settings(tmp_path), run, None)
+    assert all("onedev-pending.sh" not in " ".join(c) for c in run.calls)
+
+
+def test_onedev_flags_go_together(tmp_path: Path) -> None:
+    code = db.main(
+        [
+            "tick", "--root", str(tmp_path), "--reviewer", "bot",
+            "--onedev-root", str(tmp_path), "--stop-file", str(tmp_path / "none"),
+        ]
+    )  # fmt: skip
+    assert code == 2

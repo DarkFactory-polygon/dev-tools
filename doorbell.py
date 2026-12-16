@@ -11,6 +11,11 @@ already has; it adds no reviewer, no publisher and no merge of its own.
   --write-verdict`, then `--use-verdict`). The paid-round budget and the stop
   rule stay where they are, in that script: exit 6 is recorded as "owner
   decision needed" and is not retried.
+* **Review on OneDev.** With `--onedev-root` and `--onedev-env` the same is
+  done for the LAN forge: `scripts/forge/onedev-pending.sh` lists the open
+  pull requests whose review record for the account of the env file is
+  pending, and `review-pr.sh` runs against the clone under `--onedev-root`.
+  The env file is passed by path and never read here.
 * **Author.** The tracker says who must write: a Backlog card assigned to the
   author account whose title carries `[todo://<repo>/<id>]`. The doorbell runs
   `todo_worker.py --mode execute`; its context gate decides whether execution
@@ -34,6 +39,8 @@ Usage:
         --tracker-cmd ~/.config/huly/huly-mcp.sh --project DFY \\
         --author-assignee codex@openai.com
     doorbell.py tick --root .. --reviewer <agent-login> --dry-run
+    doorbell.py tick --root .. --reviewer <agent-login> \\
+        --onedev-root ../onedev-fleet --onedev-env ~/.config/onedev/<agent>.env
 
 Stop switch: if the file given by `--stop-file` exists, a tick does nothing.
 """
@@ -76,6 +83,7 @@ WORKER_MEANING = {
 _TODO_URI = re.compile(
     r"\[(todo://[a-z0-9][a-z0-9._-]{0,63}/[a-z0-9][a-z0-9._-]{0,63})\]"
 )
+_PENDING_LINE = re.compile(r"([1-9][0-9]{0,8}) ([0-9a-f]{40})")
 _GH_REPO = re.compile(r"github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?$")
 GH_TIMEOUT_S = 60
 RUN_TIMEOUT_S = 3600
@@ -106,6 +114,8 @@ class Settings:
     reviewer: str
     state_file: Path
     dry_run: bool = False
+    onedev_root: Path | None = None
+    onedev_env: Path | None = None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -120,7 +130,12 @@ def main(argv: list[str] | None = None) -> int:
         reviewer=args.reviewer,
         state_file=args.state / "state.json",
         dry_run=args.dry_run,
+        onedev_root=args.onedev_root and args.onedev_root.resolve(),
+        onedev_env=args.onedev_env and args.onedev_env.expanduser().resolve(),
     )
+    if (settings.onedev_root is None) != (settings.onedev_env is None):
+        print("doorbell: --onedev-root and --onedev-env go together", file=sys.stderr)
+        return 2
     cards: Cards | None = None
     if args.tracker_cmd is not None:
         if not args.author_assignee:
@@ -143,6 +158,8 @@ def tick(settings: Settings, run: Run, cards: Cards | None) -> tuple[list[str], 
     report: list[str] = []
     failed = False
     steps: list[Callable[[], list[str]]] = [lambda: ring_reviews(settings, run, state)]
+    if settings.onedev_root is not None:
+        steps.append(lambda: ring_onedev_reviews(settings, run, state))
     if cards is not None:
         steps.append(lambda: ring_authors(settings, run, cards, state))
     for step in steps:
@@ -166,14 +183,61 @@ def ring_reviews(settings: Settings, run: Run, state: dict[str, str]) -> list[st
             if settings.dry_run:
                 report.append(f"would review {label}")
                 continue
-            code = review(settings.root, repo.git_dir, number, run)
-            meaning = REVIEW_MEANING.get(code, "unknown exit code")
-            if code == HEAD_MOVED:
-                report.append(f"review {label}: head moved, will retry")
-                continue
-            _remember(settings.state_file, state, key, f"{code}: {meaning}")
-            report.append(f"review {label}: exit {code}, {meaning}")
+            code = review(repo.git_dir, number, run)
+            report.append(_review_outcome(settings, state, key, label, code))
     return report
+
+
+def ring_onedev_reviews(
+    settings: Settings, run: Run, state: dict[str, str]
+) -> list[str]:
+    """The same for the LAN forge, for every manifest repository cloned there."""
+    assert settings.onedev_root is not None and settings.onedev_env is not None
+    prefix = [
+        "env",
+        f"FLEET_ROOT={settings.onedev_root}",
+        f"REVIEW_ONEDEV_ENV={settings.onedev_env}",
+    ]
+    report: list[str] = []
+    for repo in settings.repos:
+        if not (settings.onedev_root / repo.git_dir / ".git").exists():
+            continue
+        for number, head in onedev_pending(repo.git_dir, prefix, run):
+            key = f"review:onedev:{repo.git_dir}#{number}@{head}"
+            label = f"onedev {repo.git_dir}#{number} at {head[:12]}"
+            if key in state:
+                continue
+            if settings.dry_run:
+                report.append(f"would review {label}")
+                continue
+            code = review(repo.git_dir, number, run, prefix)
+            report.append(_review_outcome(settings, state, key, label, code))
+    return report
+
+
+def onedev_pending(git_dir: str, prefix: list[str], run: Run) -> list[tuple[int, str]]:
+    """Open pull requests on OneDev that wait for the profile's account."""
+    script = str(HERE / "scripts" / "forge" / "onedev-pending.sh")
+    done = run([*prefix, "sh", script, git_dir], GH_TIMEOUT_S)
+    if done.returncode != 0:
+        raise DoorbellError(f"onedev-pending.sh failed for {git_dir}")
+    pulls: list[tuple[int, str]] = []
+    for line in done.stdout.splitlines():
+        match = _PENDING_LINE.fullmatch(line)
+        if match is None:
+            raise DoorbellError(f"unreadable onedev-pending.sh answer for {git_dir}")
+        pulls.append((int(match.group(1)), match.group(2)))
+    return pulls
+
+
+def _review_outcome(
+    settings: Settings, state: dict[str, str], key: str, label: str, code: int
+) -> str:
+    if code == HEAD_MOVED:
+        return f"review {label}: head moved, will retry"
+    meaning = REVIEW_MEANING.get(code, "unknown exit code")
+    _remember(settings.state_file, state, key, f"{code}: {meaning}")
+    return f"review {label}: exit {code}, {meaning}"
 
 
 def pending_reviews(repo: Repo, reviewer: str, run: Run) -> list[tuple[int, str]]:
@@ -195,9 +259,9 @@ def pending_reviews(repo: Repo, reviewer: str, run: Run) -> list[tuple[int, str]
         raise DoorbellError(f"unreadable gh answer for {repo.slug}") from err
 
 
-def review(root: Path, git_dir: str, number: int, run: Run) -> int:
+def review(git_dir: str, number: int, run: Run, prefix: list[str] | None = None) -> int:
     """The standard two-step review: one paid call, then publication."""
-    base = ["sh", str(HERE / "review-pr.sh"), git_dir, str(number)]
+    base = [*(prefix or []), "sh", str(HERE / "review-pr.sh"), git_dir, str(number)]
     with tempfile.TemporaryDirectory(prefix="doorbell-") as tmp:
         verdict = str(Path(tmp) / "verdict")
         first = run([*base, "--dry-run", "--write-verdict", verdict], RUN_TIMEOUT_S)
@@ -383,6 +447,12 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     tick_cmd.add_argument("--tracker-cmd", type=Path, default=None)
     tick_cmd.add_argument("--project", default="DFY")
     tick_cmd.add_argument("--author-assignee", default=None)
+    tick_cmd.add_argument(
+        "--onedev-root", type=Path, default=None, help="directory of OneDev clones"
+    )
+    tick_cmd.add_argument(
+        "--onedev-env", type=Path, default=None, help="the agent's OneDev env file"
+    )
     tick_cmd.add_argument("--state", type=Path, default=DEFAULT_STATE)
     tick_cmd.add_argument("--stop-file", type=Path, default=DEFAULT_STOP)
     tick_cmd.add_argument("--dry-run", action="store_true")

@@ -65,7 +65,11 @@ if method == "GET" and parts == ["users", "me"]:
     out = state["me"]
 elif method == "GET" and parts == ["pulls"]:
     want = f'"Target Project" is "{state["project"]}" and "Number" is "{pr["number"]}"'
-    out = [pr] if query.get("query") == want else []
+    listing = f'"Target Project" is "{state["project"]}" and open'
+    if query.get("query") == listing:
+        out = [pr] if pr["status"] == "OPEN" else []
+    else:
+        out = [pr] if query.get("query") == want else []
 elif method == "GET" and parts[:1] == ["pulls"] and len(parts) == 3:
     kinds = {
         "updates": "updates",
