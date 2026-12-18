@@ -10,12 +10,23 @@ VM_ID=470
 VM_HOME=/private/var/agentvm
 LIMACTL=/opt/homebrew/bin/limactl
 
-# chown a tree without following links: only directories and regular files with a single
-# link, so a hard link planted in a tree a less privileged user controls cannot hand them
-# (or the owner) a file outside it. Anything else is reported and left alone.
+# chown a tree that _agentvm controlled. Fail closed and race free: no _agentvm process may
+# run (so nothing changes the tree meanwhile); sockets are removed; any entry that is not a
+# directory or a regular file with a single link (a planted hard or symbolic link) aborts;
+# setuid/setgid and group/other write bits are stripped before the owner changes.
 safe_chown() {  # owner:group dir
-  find -P "$2" -xdev \( -type d -o \( -type f -links 1 \) \) -exec chown -h "$1" {} +
-  find -P "$2" -xdev ! -type d ! \( -type f -links 1 \) ! -name '*.sock' -print | sed 's/^/  not chowned: /' >&2
+  if pgrep -u _agentvm >/dev/null 2>&1; then
+    echo "processes of _agentvm still run; stop the VMs first" >&2; exit 1
+  fi
+  find -P "$2" -xdev -type s -delete
+  bad=$(find -P "$2" -xdev ! -type d ! \( -type f -links 1 \) -print)
+  if [ -n "$bad" ]; then
+    printf 'refusing, not a directory or single-link file:
+%s
+' "$bad" >&2; exit 1
+  fi
+  find -P "$2" -xdev \( -type d -o -type f \) -exec chmod -h u-s,g-s,go-w {} +
+  find -P "$2" -xdev \( -type d -o -type f \) -exec chown -h "$1" {} +
 }
 [ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
 OWNER=${SUDO_USER:?run with sudo from the owner account}
