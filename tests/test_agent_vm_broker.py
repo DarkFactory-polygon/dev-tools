@@ -354,3 +354,29 @@ def test_origin_on_another_server_is_refused(world: World) -> None:
     with pytest.raises(b.BrokerError, match="is not a project of"):
         broker.run(world.task())
     assert guest.calls == []
+
+
+def test_capped_run_returns_output_and_code() -> None:
+    done = b.run_capped(["sh", "-c", "cat; echo e >&2; exit 3"], b"in", 10, 100)
+    assert (done.returncode, done.stdout, done.stderr) == (3, b"in", b"e\n")
+
+
+def test_capped_run_kills_an_oversized_output() -> None:
+    with pytest.raises(b.BrokerError, match="over 1000 bytes") as err:
+        b.run_capped(["sh", "-c", "yes"], b"", 10, 1000)
+    assert err.value.code == b.EXIT_REFUSED
+
+
+def test_capped_run_kills_on_timeout() -> None:
+    with pytest.raises(b.BrokerError, match="timed out") as err:
+        b.run_capped(["sh", "-c", "sleep 30"], b"", 1, 1000)
+    assert err.value.code == b.EXIT_FAILED
+
+
+def test_capped_run_kills_the_children_that_hold_the_pipes() -> None:
+    """`limactl shell` keeps ssh as a child; killing only the parent would
+    leave the readers waiting for an end of file that never comes."""
+    with pytest.raises(b.BrokerError, match="over 1000 bytes"):
+        b.run_capped(["sh", "-c", "(yes; sleep 60) & wait"], b"", 20, 1000)
+    with pytest.raises(b.BrokerError, match="timed out"):
+        b.run_capped(["sh", "-c", "(sleep 60) & wait"], b"", 1, 1000)

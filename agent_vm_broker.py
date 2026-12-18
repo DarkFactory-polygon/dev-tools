@@ -49,9 +49,11 @@ import json
 import os
 import re
 import secrets
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 import urllib.parse
@@ -59,7 +61,7 @@ import urllib.request
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import IO, Any, Protocol
 
 EXIT_OK = 0
 EXIT_REFUSED = 2
@@ -295,13 +297,77 @@ class LimaGuest:
             "limactl", "shell", "--workdir", "/", self.vm,
             "sudo", "-u", "agent", "-H", "sh", "-c", script, "broker", *args,
         ]  # fmt: skip
-        return subprocess.run(
-            command,
-            input=stdin or b"",
-            capture_output=True,
-            timeout=timeout,
-            check=False,
-        )
+        return run_capped(command, stdin or b"", timeout, MAX_BUNDLE_BYTES)
+
+
+def run_capped(
+    command: Sequence[str], stdin: bytes, timeout: int, limit: int
+) -> subprocess.CompletedProcess[bytes]:
+    """Run a command, reading at most `limit` bytes of stdout and of stderr.
+
+    The guest is untrusted: an output over the limit kills the command and
+    fails, instead of being buffered whole on the host first.
+    """
+    # A session of its own: `limactl shell` runs ssh as a child that keeps
+    # the pipes open, so the whole group is killed, not the parent alone.
+    proc = subprocess.Popen(
+        command,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+    )
+    timed_out = threading.Event()
+
+    def kill() -> None:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    def expire() -> None:
+        timed_out.set()
+        kill()
+
+    timer = threading.Timer(timeout, expire)
+    timer.start()
+    chunks: dict[str, bytes] = {}
+    over: list[str] = []
+
+    def drain(name: str, stream: IO[bytes]) -> None:
+        data = bytearray()
+        while block := stream.read(65536):
+            if len(data) + len(block) > limit:
+                over.append(name)
+                kill()
+                break
+            data += block
+        chunks[name] = bytes(data)
+
+    readers = [
+        threading.Thread(target=drain, args=(name, stream))
+        for name, stream in (("out", proc.stdout), ("err", proc.stderr))
+        if stream is not None
+    ]
+    for reader in readers:
+        reader.start()
+    try:
+        if proc.stdin is not None:
+            proc.stdin.write(stdin)
+            proc.stdin.close()
+    except BrokenPipeError:
+        pass
+    for reader in readers:
+        reader.join()
+    code = proc.wait()
+    timer.cancel()
+    if over:
+        raise BrokerError(EXIT_REFUSED, f"guest output over {limit} bytes: {over}")
+    if timed_out.is_set():
+        raise BrokerError(EXIT_FAILED, f"guest command timed out after {timeout} s")
+    return subprocess.CompletedProcess(
+        list(command), code, chunks.get("out", b""), chunks.get("err", b"")
+    )
 
 
 def vm_running(vm: str) -> bool:
@@ -341,6 +407,8 @@ GUEST_COLLECT = r"""
 set -eu
 id="$1"; branch="$2"; base_sha="$3"
 ws="$HOME/work/$id"
+# The agent could have planted hooks or an fsmonitor in .git/config.
+git() { command git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
 [ "$(git -C "$ws" symbolic-ref --short HEAD)" = "$branch" ] || {
     echo "HEAD is not on $branch" >&2; exit 10; }
 [ -z "$(git -C "$ws" status --porcelain)" ] || {
