@@ -432,6 +432,7 @@ cat > "$HOME/work/$1/$2"
 GUEST_REVIEW = r"""
 set -eu
 id="$1"; repo="$2"; pr="$3"; base="$4"
+shift 4
 ws="$HOME/work/$id"
 git clone -q -b master "$ws/devtools.bundle" "$ws/devtools"
 mkdir -p "$ws/fleet"
@@ -441,7 +442,7 @@ env FLEET_ROOT="$ws/fleet" REVIEW_OFFLINE_FACTS="$ws/facts.json" \
     REVIEW_BUDGET_DIR="$ws/budget" XDG_CONFIG_HOME="$ws/config" \
     XDG_STATE_HOME="$ws/state" PATH="/usr/local/bin:/usr/bin:/bin" \
     sh "$ws/devtools/review-pr.sh" "$repo" "$pr" --dry-run \
-    --write-verdict "$ws/verdict.txt" --harness codex >&2 || rc=$?
+    --write-verdict "$ws/verdict.txt" --harness codex "$@" >&2 || rc=$?
 case "$rc" in 0|1) ;; *) exit "$rc" ;; esac
 cat "$ws/verdict.txt"
 """
@@ -576,14 +577,19 @@ class Broker:
         self.log(task_id, "done", pr=number, branch=branch)
         return task_id, number
 
-    def review(self, vm: str, repo_name: str, pr: int) -> int:
+    def review(
+        self, vm: str, repo_name: str, pr: int, include_prose: bool = False
+    ) -> int:
         """Review a OneDev pull request in the VM; publish the verdict on the host.
 
         The model half runs in the guest (`review-pr.sh --dry-run
         --write-verdict` over the offline forge); the host publishes it as
         the VM's account with `review-pr.sh --publish-only`, which re-checks
         head and fingerprint, the paid-round barrier and that the account
-        did not submit the pull request. Returns review-pr.sh's exit code.
+        did not submit the pull request. A prose-only pull request needs no
+        model: the host publishes its scope attestation directly, unless
+        `include_prose` asks for a model review anyway. Returns review-pr.sh's
+        exit code.
         """
         entry = self.vms.get(vm)
         if entry is None or "publish_review" not in entry.may:
@@ -603,8 +609,21 @@ class Broker:
         facts = json.loads(facts_raw)
         self.log(task_id, "review-admitted", vm=vm, repo=repo_name, pr=pr,
                  account=facts["login"], head=facts["head"])  # fmt: skip
+        review_pr = ["sh", str(DEVTOOLS / "review-pr.sh"), repo_name, str(pr)]
+        extra = ["--include-prose"] if include_prose else []
+        if not include_prose:
+            scope = _host([*review_pr, "--print-scope"], env, "classify the PR")
+            if scope.strip() == "prose":
+                done = subprocess.run(
+                    [*review_pr, "--harness", "codex"],
+                    env=env, capture_output=True, text=True, check=False,
+                )  # fmt: skip
+                sys.stderr.write(done.stderr)
+                sys.stdout.write(done.stdout)
+                self.log(task_id, "scope-attested", code=done.returncode)
+                return done.returncode
         try:
-            verdict = self._model_half(vm, repo, task_id, facts, facts_raw)
+            verdict = self._model_half(vm, repo, task_id, facts, facts_raw, extra)
         except BrokerError as err:
             self.log(task_id, "refused", code=err.code, reason=str(err))
             raise
@@ -612,8 +631,8 @@ class Broker:
             path = Path(tmp) / "verdict.txt"
             path.write_bytes(verdict)
             done = subprocess.run(
-                ["sh", str(DEVTOOLS / "review-pr.sh"), repo_name, str(pr),
-                 "--publish-only", str(path), "--harness", "codex"],
+                [*review_pr, "--publish-only", str(path), "--harness", "codex",
+                 *extra],
                 env=env, capture_output=True, text=True, check=False,
             )  # fmt: skip
         sys.stderr.write(done.stderr)
@@ -622,7 +641,13 @@ class Broker:
         return done.returncode
 
     def _model_half(
-        self, vm: str, repo: Path, task_id: str, facts: dict[str, Any], raw: str
+        self,
+        vm: str,
+        repo: Path,
+        task_id: str,
+        facts: dict[str, Any],
+        raw: str,
+        extra: list[str],
     ) -> bytes:
         """Run the model half in the guest; returns the verdict file."""
         guest = self.guest_for(vm)
@@ -649,7 +674,7 @@ class Broker:
             started = self.now()
             done = guest.run(
                 GUEST_REVIEW,
-                [task_id, repo.name, str(facts["pr"]), str(facts["base"])],
+                [task_id, repo.name, str(facts["pr"]), str(facts["base"]), *extra],
                 None,
                 self.agent_timeout,
             )
@@ -870,7 +895,7 @@ def main(argv: list[str] | None = None) -> int:
             keep_workspace=args.keep_workspace,
         )
         if args.command == "review":
-            return broker.review(args.vm, args.repo, args.pr)
+            return broker.review(args.vm, args.repo, args.pr, args.include_prose)
         task = Task(args.vm, args.repo, args.title, args.task_file.read_text())
         task_id, number = broker.run(task)
     except BrokerError as err:
@@ -902,6 +927,11 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     review.add_argument("--fleet-root", type=Path, default=DEFAULT_FLEET_ROOT)
     review.add_argument("--log", type=Path, default=DEFAULT_LOG)
     review.add_argument("--keep-workspace", action="store_true")
+    review.add_argument(
+        "--include-prose",
+        action="store_true",
+        help="model review even if every changed path is prose",
+    )
     return parser.parse_args(argv)
 
 
