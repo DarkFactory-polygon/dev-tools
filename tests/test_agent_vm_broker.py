@@ -395,3 +395,57 @@ def test_guest_put_takes_only_known_file_names(tmp_path: Path) -> None:
     assert guest.run(b.GUEST_PUT, ["t1", "../../.bashrc"], b"x", 10).returncode == 9
     assert guest.run(b.GUEST_PUT, ["t1", "facts.json"], b"{}", 10).returncode == 0
     assert (tmp_path / "work/t1/facts.json").read_text() == "{}"
+
+
+# --- host network filter -------------------------------------------------------
+
+
+def test_lima_runs_as_the_filtered_user() -> None:
+    """Every limactl call goes through sudo as _agentvm, the user pf filters."""
+    guest = b.LimaGuest("claude-agent")
+    seen: list[Sequence[str]] = []
+
+    def fake(command: Sequence[str], *_: Any) -> subprocess.CompletedProcess[bytes]:
+        seen.append(command)
+        return subprocess.CompletedProcess(list(command), 0, b"", b"")
+
+    orig = b.run_capped
+    b.run_capped = fake  # type: ignore[assignment]
+    try:
+        guest.run("true", [], None, 5)
+    finally:
+        b.run_capped = orig  # type: ignore[assignment]
+    assert tuple(seen[0][:6]) == b.LIMACTL
+    assert b.LIMACTL[:5] == ("sudo", "-n", "-u", "_agentvm", "-H")
+
+
+@pytest.mark.parametrize(("code", "active"), [(0, True), (1, False)])
+def test_host_filter_active_follows_the_status_helper(
+    monkeypatch: pytest.MonkeyPatch, code: int, active: bool
+) -> None:
+    calls: list[list[str]] = []
+
+    def fake(cmd: list[str], **_: Any) -> subprocess.CompletedProcess[bytes]:
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, code, b"", b"")
+
+    monkeypatch.setattr(b.subprocess, "run", fake)
+    assert b.host_filter_active() is active
+    assert tuple(calls[0]) == b.HOST_FILTER_STATUS
+
+
+def test_no_vm_is_touched_without_the_host_filter(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Fail closed: with the filter down the broker refuses before any limactl call."""
+    monkeypatch.setattr(b, "load_map", lambda _: {})
+    monkeypatch.setattr(b, "host_filter_active", lambda: False)
+
+    def no_vm(_: str) -> bool:
+        raise AssertionError("limactl must not run")
+
+    monkeypatch.setattr(b, "vm_running", no_vm)
+    task = tmp_path / "t.md"
+    task.write_text("x")
+    argv = ["run-task", "--vm", "claude-agent", "--repo", "r", "--task-file", str(task)]
+    assert b.main([*argv, "--title", "t"]) == b.EXIT_REFUSED
