@@ -366,7 +366,17 @@ if ! origin_url=$(git -C "$repo_dir" config --get remote.origin.url); then
     die 2 "remote origin not configured for '$repo'"
 fi
 forge=github
-case "$origin_url" in
+# Модельная половина ревью в VM агента (спека 2026-12-18-agent-vm-forge-
+# broker §9 Q2): токена форжа в госте нет, факты PR и прошлые вердикты
+# принёс брокер хоста. Такой прогон только пишет вердикт-файл; публикует хост
+# (`--publish-only`), заново сверяя его с форжем.
+if [ -n "${REVIEW_OFFLINE_FACTS:-}" ]; then
+    [ "$dry_run" -eq 1 ] && [ -n "$write_verdict" ] \
+        || die 2 "REVIEW_OFFLINE_FACTS is only for --dry-run --write-verdict:" \
+            "the offline forge never publishes."
+    forge=offline
+fi
+[ "$forge" = "offline" ] || case "$origin_url" in
     git@github.com:*)        slug="${origin_url#git@github.com:}" ;;
     https://github.com/*)    slug="${origin_url#https://github.com/}" ;;
     ssh://git@github.com/*)  slug="${origin_url#ssh://git@github.com/}" ;;
@@ -381,7 +391,12 @@ case "$origin_url" in
 esac
 # Два литеральных подключения, а не путь из переменной: подключаемый файл
 # решает, от чьего имени уйдёт вердикт.
-if [ "$forge" = "onedev" ]; then
+if [ "$forge" = "offline" ]; then
+    [ "$df_mode" != "test" ] \
+        || die 2 "mode = \"test\" is not offered for the offline forge."
+    . "$script_dir/scripts/forge/offline.sh"
+    forge_profile || exit $?
+elif [ "$forge" = "onedev" ]; then
     # Одна учётка на автора и ревьюера — причина режима test на GitHub; на
     # OneDev учётки раздельные, ради этого он и заведён.
     [ "$df_mode" != "test" ] \
