@@ -57,7 +57,8 @@ set -eu
 
 usage() {
     echo "usage: review-pr.sh <repo> <pr-number> [--dry-run] [--fresh]" \
-        "[--write-verdict <file> | --use-verdict <file>] [--print-scope]" \
+        "[--write-verdict <file> | --use-verdict <file> |" \
+        "--publish-only <file>] [--print-scope]" \
         "[--include-prose] [--targeted] [--harness claude|codex]" \
         "[--model <M>]" \
         "[--max-diff-bytes N] [--max-diff-files N]" >&2
@@ -65,6 +66,9 @@ usage() {
     echo "  --fresh — do not inherit verdict even if fingerprint matches" >&2
     echo "  --write-verdict — atomically save dry-run result for a live run" >&2
     echo "  --use-verdict — use saved result when head + fp match exactly" >&2
+    echo "  --publish-only — publish half alone: the verdict file of a model" >&2
+    echo "    run made elsewhere (agent VM); never calls the model, a miss is" >&2
+    echo "    a refusal (2); the barrier applies and the round is charged" >&2
     echo "  --print-scope — print review scope (prose|code) and exit;" >&2
     echo "    operator flag, not only a test probe" >&2
     echo "  --include-prose — bypass both early classification (scope=prose)" >&2
@@ -110,6 +114,7 @@ dry_run=0
 fresh=0
 write_verdict=""
 use_verdict=""
+publish_only=0
 opt_harness=""
 opt_model=""
 opt_max_diff_bytes=""
@@ -148,6 +153,13 @@ while [ $# -gt 0 ]; do
         --use-verdict)
             [ $# -ge 2 ] || die 2 "--use-verdict requires a path"
             use_verdict="$2"; shift 2 ;;
+        # Половина «публикация» (спека 2026-12-18-agent-vm-forge-broker §9
+        # Q2): модель отработала в VM агента без токена форжа, здесь только
+        # сверка, барьер и публикация. Промах файла — отказ, а не полный
+        # прогон: у хоста нет права тихо заплатить за модель вместо гостя.
+        --publish-only)
+            [ $# -ge 2 ] || die 2 "--publish-only requires a path"
+            use_verdict="$2"; publish_only=1; shift 2 ;;
         --harness)
             [ $# -ge 2 ] || die 2 "--harness requires a value (claude|codex)"
             opt_harness="$2"; shift 2 ;;
@@ -333,6 +345,10 @@ esac
     || die 2 "--write-verdict and --use-verdict are mutually exclusive"
 [ -z "$use_verdict" ] || [ "$fresh" -eq 0 ] \
     || die 2 "--use-verdict is incompatible with --fresh"
+[ "$publish_only" -eq 0 ] || [ "$dry_run" -eq 0 ] \
+    || die 2 "--publish-only is incompatible with --dry-run"
+[ "$publish_only" -eq 0 ] || [ -z "$write_verdict" ] \
+    || die 2 "--publish-only is incompatible with --write-verdict"
 
 repo_dir="$FLEET_ROOT/$repo"
 [ -d "$repo_dir" ] || die 2 "repo '$repo' not found in $FLEET_ROOT"
@@ -578,6 +594,8 @@ write_verdict_file() {
 try_use_verdict_file() {
     [ -n "$use_verdict" ] || return 1
     if [ ! -f "$use_verdict" ]; then
+        [ "$publish_only" -eq 0 ] || die 2 "verdict file not found:" \
+            "$use_verdict — nothing published, the model was not called."
         echo "NOTE: verdict file not found — running full review: $use_verdict" >&2
         return 1
     fi
@@ -612,6 +630,9 @@ try_use_verdict_file() {
             "$work/imported-body.md" || valid=0
     fi
     if [ "$valid" -ne 1 ]; then
+        [ "$publish_only" -eq 0 ] || die 2 "verdict file is corrupted," \
+            "incompatible or did not match on repo/pr/head/fp — nothing" \
+            "published, the model was not called."
         echo "NOTE: verdict file is corrupted, incompatible or did not match" \
             "on repo/pr/head/fp — running full review." >&2
         return 1
@@ -619,6 +640,8 @@ try_use_verdict_file() {
     action="$v_action"
     kit_code="$v_code"
     cp "$work/imported-body.md" "$work/body.md"
+    # Публикация отложена до барьера и списания круга (ниже по течению).
+    [ "$publish_only" -eq 0 ] || return 0
     echo "verdict accepted from file: head + fp matched, codex was not called."
     if [ "$dry_run" -eq 1 ]; then
         echo "=== dry-run: action --$action, nothing published ==="
@@ -1342,7 +1365,15 @@ fi
 # наследования. Старый кит или пустой fp не могут доказать идентичность входа:
 # явный miss, затем штатный полный прогон.
 if [ -n "$use_verdict" ]; then
-    if [ -z "$fp" ]; then
+    if [ -z "$fp" ] && [ "$publish_only" -eq 1 ]; then
+        die 2 "verdict file cannot be verified without fp (kit without" \
+            "--fingerprint-only, or nothing to review) — nothing published."
+    elif [ "$publish_only" -eq 1 ]; then
+        # Проверен и принят; наследование с форжа не ищем: публикуется
+        # ровно этот вердикт, после барьера ниже.
+        try_use_verdict_file
+        fresh=1
+    elif [ -z "$fp" ]; then
         echo "NOTE: verdict file cannot be verified without fp — running full review." >&2
         fresh=1
     else
@@ -1484,6 +1515,15 @@ budget_charge() {
     } >> "$budget_ledger" \
         || die 2 "could not write budget ledger: $budget_ledger"
 }
+
+# --publish-only: модель уже отработала в другом месте (VM агента), круг
+# состоялся — барьер выше уже решил, можно ли, здесь круг списывается и
+# вердикт публикуется. Полного прогона после этого нет.
+if [ "$publish_only" -eq 1 ]; then
+    budget_charge
+    publish "$action"
+    exit "$kit_code"
+fi
 
 # --- Полный прогон -------------------------------------------------------
 # Доверенный кит запускается с cwd в exact-head worktree: код, промпт и схема
