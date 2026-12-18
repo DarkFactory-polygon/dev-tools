@@ -10,6 +10,13 @@ VM_ID=470
 VM_HOME=/private/var/agentvm
 LIMACTL=/opt/homebrew/bin/limactl
 
+# chown a tree without following links: only directories and regular files with a single
+# link, so a hard link planted in a tree a less privileged user controls cannot hand them
+# (or the owner) a file outside it. Anything else is reported and left alone.
+safe_chown() {  # owner:group dir
+  find -P "$2" -xdev \( -type d -o \( -type f -links 1 \) \) -exec chown -h "$1" {} +
+  find -P "$2" -xdev ! -type d ! \( -type f -links 1 \) ! -name '*.sock' -print | sed 's/^/  not chowned: /' >&2
+}
 [ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
 OWNER=${SUDO_USER:?run with sudo from the owner account}
 OWNER_HOME=$(dscl . -read "/Users/$OWNER" NFSHomeDirectory | awk '{print $2}')
@@ -77,7 +84,7 @@ user:
 YAML
   echo "  $vm moved"
 done
-chown -R "$VM_USER:$VM_USER" "$VM_HOME/.lima"
+safe_chown "$VM_USER:$VM_USER" "$VM_HOME/.lima"
 
 echo
 /usr/local/libexec/darkfactory/agentvm-pf-status >/dev/null && echo "filter active" || { echo "filter NOT active" >&2; exit 1; }

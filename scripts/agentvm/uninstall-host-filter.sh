@@ -6,6 +6,13 @@ set -eu
 VMS="${AGENTVM_VMS:-claude-agent codex-agent}"
 VM_USER=_agentvm VM_HOME=/private/var/agentvm LIMACTL=/opt/homebrew/bin/limactl
 ANCHOR=com.apple/250.DarkFactoryAgentVM PLIST=/Library/LaunchDaemons/com.darkfactory.agentvm-pf.plist
+# chown a tree without following links: only directories and regular files with a single
+# link, so a hard link planted in a tree a less privileged user controls cannot hand them
+# (or the owner) a file outside it. Anything else is reported and left alone.
+safe_chown() {  # owner:group dir
+  find -P "$2" -xdev \( -type d -o \( -type f -links 1 \) \) -exec chown -h "$1" {} +
+  find -P "$2" -xdev ! -type d ! \( -type f -links 1 \) ! -name '*.sock' -print | sed 's/^/  not chowned: /' >&2
+}
 [ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
 OWNER=${SUDO_USER:?run with sudo from the owner account}
 OWNER_HOME=$(dscl . -read "/Users/$OWNER" NFSHomeDirectory | awk '{print $2}')
@@ -28,7 +35,7 @@ if [ $restore -eq 1 ]; then
     src="$VM_HOME/.lima/$vm" dst="$OWNER_HOME/.lima/$vm"
     [ -d "$src" ] || continue
     [ -e "$dst" ] && { echo "$dst exists, $vm left in $src" >&2; continue; }
-    mv "$src" "$dst"; chown -R "$OWNER:staff" "$dst"; rm -f "$dst"/*.sock "$dst"/*.pid
+    mv "$src" "$dst"; rm -f "$dst"/*.sock "$dst"/*.pid; safe_chown "$OWNER:staff" "$dst"
     echo "$vm restored to $dst"
   done
 fi
