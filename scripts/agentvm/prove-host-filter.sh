@@ -36,7 +36,7 @@ web() {  # vm label url
 
 for vm in "$@"; do
   echo "== $vm"
-  "${L[@]}" start "$vm" >/dev/null 2>&1 || { echo "  FAIL: start"; fail=1; continue; }
+  "${L[@]}" start --timeout 5m "$vm" >/dev/null 2>&1 || { echo "  FAIL: start"; fail=1; continue; }
   "${L[@]}" shell --workdir / "$vm" -- sudo nft flush ruleset
   echo "  guest nftables after flush (as root): $("${L[@]}" shell --workdir / "$vm" -- sudo nft list ruleset | wc -l | tr -d ' ') lines"
   echo "  hostagent runs as: $(ps -o user= -p "$(pgrep -f "limactl hostagent.*$vm" | head -1)")"
