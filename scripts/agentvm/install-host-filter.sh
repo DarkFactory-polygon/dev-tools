@@ -10,14 +10,16 @@ VM_ID=470
 VM_HOME=/private/var/agentvm
 LIMACTL=/opt/homebrew/bin/limactl
 
-# chown a tree that _agentvm controlled. Fail closed and race free: no _agentvm process may
-# run (so nothing changes the tree meanwhile); sockets are removed; any entry that is not a
-# directory or a regular file with a single link (a planted hard or symbolic link) aborts;
-# setuid/setgid and group/other write bits are stripped before the owner changes.
+# chown a tree that _agentvm controlled. The tree is static first: every _agentvm process is
+# killed, and none can start (the account has no shell and no password, no cron or launchd
+# job, and its sudoers grant is absent while this runs), so only root touches the tree
+# below. Sockets are removed; any entry that is not a directory or a single-link regular
+# file (a planted hard or symbolic link) aborts; ACLs, immutable/append flags, setuid/setgid
+# and group/other write are stripped before the owner changes.
 safe_chown() {  # owner:group dir
-  if pgrep -u _agentvm >/dev/null 2>&1; then
-    echo "processes of _agentvm still run; stop the VMs first" >&2; exit 1
-  fi
+  pkill -KILL -u _agentvm 2>/dev/null || true
+  sleep 1
+  if pgrep -u _agentvm >/dev/null 2>&1; then echo "_agentvm processes survive" >&2; exit 1; fi
   find -P "$2" -xdev -type s -delete
   bad=$(find -P "$2" -xdev ! -type d ! \( -type f -links 1 \) -print)
   if [ -n "$bad" ]; then
@@ -25,6 +27,8 @@ safe_chown() {  # owner:group dir
 %s
 ' "$bad" >&2; exit 1
   fi
+  find -P "$2" -xdev \( -type d -o -type f \) -exec chflags -h nouchg,noschg,nouappnd,nosappnd {} +
+  find -P "$2" -xdev \( -type d -o -type f \) -exec chmod -h -N {} + 2>/dev/null || true
   find -P "$2" -xdev \( -type d -o -type f \) -exec chmod -h u-s,g-s,go-w {} +
   find -P "$2" -xdev \( -type d -o -type f \) -exec chown -h "$1" {} +
 }
@@ -36,6 +40,10 @@ running=$(sudo -u "$OWNER" "$LIMACTL" list --format '{{.Name}} {{.Status}}' 2>/d
 for vm in $VMS; do
   case " $running " in *" $vm "*) echo "stop $vm first: limactl stop $vm" >&2; exit 1;; esac
 done
+
+if pgrep -u "$VM_USER" >/dev/null 2>&1; then
+  echo "VMs of $VM_USER run; stop them: sudo -u $VM_USER -H $LIMACTL stop <vm>" >&2; exit 1
+fi
 
 echo "1/5 user $VM_USER (uid $VM_ID): the VM processes run as it, and pf matches it"
 if ! dscl . -read "/Groups/$VM_USER" >/dev/null 2>&1; then
@@ -66,14 +74,8 @@ install -o root -g wheel -m 644 "$HERE/com.darkfactory.agentvm-pf.plist" "$PLIST
 launchctl bootstrap system "$PLIST"
 sleep 2
 
-echo "4/5 sudoers: $OWNER may run limactl as $VM_USER and read the filter state"
-tmp=$(mktemp)
-sed "s/@OWNER@/$OWNER/" "$HERE/sudoers.in" > "$tmp"
-visudo -cf "$tmp" >/dev/null
-install -o root -g wheel -m 440 "$tmp" /etc/sudoers.d/darkfactory-agentvm
-rm -f "$tmp"
-
-echo "5/5 move the VMs to $VM_HOME/.lima (disks keep the guest logins)"
+rm -f /etc/sudoers.d/darkfactory-agentvm  # re-run: no grant while the tree changes owner
+echo "4/5 move the VMs to $VM_HOME/.lima (disks keep the guest logins)"
 install -d -o "$VM_USER" -g "$VM_USER" -m 700 "$VM_HOME/.lima/_config"
 for f in user user.pub; do
   [ -e "$VM_HOME/.lima/_config/$f" ] || cp -p "$OWNER_HOME/.lima/_config/$f" "$VM_HOME/.lima/_config/$f"
@@ -96,6 +98,14 @@ YAML
   echo "  $vm moved"
 done
 safe_chown "$VM_USER:$VM_USER" "$VM_HOME/.lima"
+
+echo "5/5 sudoers: $OWNER may run limactl as $VM_USER and read the filter state"
+tmp=$(mktemp)
+sed "s/@OWNER@/$OWNER/" "$HERE/sudoers.in" > "$tmp"
+visudo -cf "$tmp" >/dev/null
+install -o root -g wheel -m 440 "$tmp" /etc/sudoers.d/darkfactory-agentvm
+rm -f "$tmp"
+
 
 echo
 /usr/local/libexec/darkfactory/agentvm-pf-status >/dev/null && echo "filter active" || { echo "filter NOT active" >&2; exit 1; }

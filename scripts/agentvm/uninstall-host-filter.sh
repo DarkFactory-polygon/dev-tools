@@ -6,14 +6,16 @@ set -eu
 VMS="${AGENTVM_VMS:-claude-agent codex-agent}"
 VM_USER=_agentvm VM_HOME=/private/var/agentvm LIMACTL=/opt/homebrew/bin/limactl
 ANCHOR=com.apple/250.DarkFactoryAgentVM PLIST=/Library/LaunchDaemons/com.darkfactory.agentvm-pf.plist
-# chown a tree that _agentvm controlled. Fail closed and race free: no _agentvm process may
-# run (so nothing changes the tree meanwhile); sockets are removed; any entry that is not a
-# directory or a regular file with a single link (a planted hard or symbolic link) aborts;
-# setuid/setgid and group/other write bits are stripped before the owner changes.
+# chown a tree that _agentvm controlled. The tree is static first: every _agentvm process is
+# killed, and none can start (the account has no shell and no password, no cron or launchd
+# job, and its sudoers grant is absent while this runs), so only root touches the tree
+# below. Sockets are removed; any entry that is not a directory or a single-link regular
+# file (a planted hard or symbolic link) aborts; ACLs, immutable/append flags, setuid/setgid
+# and group/other write are stripped before the owner changes.
 safe_chown() {  # owner:group dir
-  if pgrep -u _agentvm >/dev/null 2>&1; then
-    echo "processes of _agentvm still run; stop the VMs first" >&2; exit 1
-  fi
+  pkill -KILL -u _agentvm 2>/dev/null || true
+  sleep 1
+  if pgrep -u _agentvm >/dev/null 2>&1; then echo "_agentvm processes survive" >&2; exit 1; fi
   find -P "$2" -xdev -type s -delete
   bad=$(find -P "$2" -xdev ! -type d ! \( -type f -links 1 \) -print)
   if [ -n "$bad" ]; then
@@ -21,6 +23,8 @@ safe_chown() {  # owner:group dir
 %s
 ' "$bad" >&2; exit 1
   fi
+  find -P "$2" -xdev \( -type d -o -type f \) -exec chflags -h nouchg,noschg,nouappnd,nosappnd {} +
+  find -P "$2" -xdev \( -type d -o -type f \) -exec chmod -h -N {} + 2>/dev/null || true
   find -P "$2" -xdev \( -type d -o -type f \) -exec chmod -h u-s,g-s,go-w {} +
   find -P "$2" -xdev \( -type d -o -type f \) -exec chown -h "$1" {} +
 }
@@ -35,6 +39,8 @@ for vm in $VMS; do
   [ -d "$VM_HOME/.lima/$vm" ] && sudo -u "$VM_USER" -H "$LIMACTL" stop "$vm" 2>/dev/null || true
 done
 i=0; while pgrep -u "$VM_USER" >/dev/null 2>&1 && [ $i -lt 30 ]; do sleep 1; i=$((i+1)); done
+if pgrep -u "$VM_USER" >/dev/null 2>&1; then echo "VMs of $VM_USER still run, nothing changed" >&2; exit 1; fi
+rm -f /etc/sudoers.d/darkfactory-agentvm  # no new _agentvm process from here on
 launchctl bootout system "$PLIST" 2>/dev/null || true
 rm -f "$PLIST"
 pfctl -q -a "$ANCHOR" -F all 2>/dev/null || true
