@@ -1,0 +1,704 @@
+#!/usr/bin/env python3
+"""agent_vm_broker — run an agent task in its VM, publish the result on OneDev.
+
+First slice of `docs/superpowers/specs/2026-12-18-agent-vm-forge-broker-design.md`
+(§10 step 2: the map, `push` and `open_pr`, the log). The agent runs in a VM
+and holds no forge token; this host-side broker does every forge action, and
+it picks the OneDev account from the VM it opened a session into, never from
+anything the guest says.
+
+One `run-task` call, synchronous, in this order:
+
+1. Read the map (`~/.config/darkfactory/broker/vms.toml`, owner-edited, §5)
+   and the VM's OneDev env file; check the login against `/users/me`.
+2. Refresh the base branch of the fleet clone from OneDev (token in the
+   environment of that one git call) and hand the guest a `git bundle` of it
+   together with the task text. The guest gets no token, no URL of the forge
+   and no host path.
+3. Run Claude Code in the guest as the unprivileged user `agent`, in a fresh
+   workspace, on a new branch `agent/<task id>`.
+4. Take back a bundle of that branch only (§7). Refuse unless it carries
+   exactly `refs/heads/<branch>`, descends from the base handed out, adds at
+   least one commit and the guest work tree is clean.
+5. Push the branch as the VM's account (never forced, never the base) and
+   open the pull request with that account as the submitter.
+
+Every step and its outcome is appended to the log
+(`~/.local/state/darkfactory/broker/log.jsonl`).
+
+Not in this slice: the outbox/inbox pull loop (§4), `request_review`,
+`publish_review` and `merge` (§6), Huly as the task source. The task comes
+from a file. Untrusted code: only a trusted, test-only task until a host-side
+network filter exists (§9 Q3).
+
+Usage:
+
+    agent_vm_broker.py check-map [--map FILE]
+    agent_vm_broker.py run-task --vm claude-agent --repo discovery-toolkit \\
+        --task-file task.md --title "docs: ..." [--fleet-root DIR]
+
+Exit codes: 0 pull request opened; 2 configuration or a refused request;
+3 the agent produced nothing that can be pushed; 4 the forge or the VM
+failed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+import urllib.parse
+import urllib.request
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Protocol
+
+EXIT_OK = 0
+EXIT_REFUSED = 2
+EXIT_NOTHING = 3
+EXIT_FAILED = 4
+
+KNOWN_KINDS = frozenset(
+    {"push", "open_pr", "request_review", "publish_review", "merge"}
+)
+MAP_KEYS = frozenset({"onedev_env", "may"})
+DEFAULT_MAP = Path("~/.config/darkfactory/broker/vms.toml")
+DEFAULT_LOG = Path("~/.local/state/darkfactory/broker/log.jsonl")
+DEFAULT_FLEET_ROOT = Path("~/labs/DarkFactory-polygon/onedev-fleet")
+MAX_TASK_BYTES = 64 * 1024
+MAX_BUNDLE_BYTES = 20 * 1024 * 1024
+MAX_COMMITS = 20
+AGENT_TIMEOUT_S = 30 * 60
+VM_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
+REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+BRANCH_RE = re.compile(r"agent/[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}")
+SHA_RE = re.compile(r"[0-9a-f]{40}")
+MERGE_STRATEGY = "SQUASH_SOURCE_BRANCH_COMMITS"
+GUEST_TOOLS = ",".join(
+    [
+        "Read",
+        "Edit",
+        "Write",
+        "Glob",
+        "Grep",
+        "Bash(git status:*)",
+        "Bash(git diff:*)",
+        "Bash(git log:*)",
+        "Bash(git add:*)",
+        "Bash(git commit:*)",
+    ]
+)
+PROMPT_RULES = """\
+You work in a git repository checked out on branch {branch}. Do the task
+below inside this repository only. When you are done, commit every change on
+this branch with `git add` and `git commit` and a conventional commit
+message; leave the work tree clean. Do not push, do not create branches, do
+not try to reach any forge: the result is taken from your commits.
+
+Task:
+
+"""
+
+
+class BrokerError(Exception):
+    """A refusal or a failure with its exit code."""
+
+    def __init__(self, code: int, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class VmEntry:
+    """One VM of the map: its OneDev env file and the kinds it may ask for."""
+
+    name: str
+    onedev_env: Path
+    may: frozenset[str]
+
+
+@dataclass(frozen=True)
+class Profile:
+    """A OneDev account as its env file names it."""
+
+    url: str
+    token: str = field(repr=False)
+    login: str
+
+
+class Forge(Protocol):
+    """The OneDev calls the broker makes."""
+
+    def login(self) -> str: ...
+
+    def project_id(self, path: str) -> int: ...
+
+    def open_pr(self, body: dict[str, Any]) -> int: ...
+
+    def pr_number(self, pr_id: int) -> int: ...
+
+
+class Guest(Protocol):
+    """A shell in the VM as the user `agent`."""
+
+    def run(
+        self, script: str, args: Sequence[str], stdin: bytes | None, timeout: int
+    ) -> subprocess.CompletedProcess[bytes]: ...
+
+
+# --- configuration -----------------------------------------------------------
+
+
+def load_map(path: Path) -> dict[str, VmEntry]:
+    """Read and validate the VM map; one VM per account, one account per VM."""
+    try:
+        raw = tomllib.loads(path.expanduser().read_text())
+    except (OSError, tomllib.TOMLDecodeError) as err:
+        raise BrokerError(EXIT_REFUSED, f"map {path}: {err}") from err
+    vms = raw.get("vm")
+    if set(raw) != {"vm"} or not isinstance(vms, dict) or not vms:
+        raise BrokerError(EXIT_REFUSED, f"map {path}: expected only [vm.<name>]")
+    entries = {name: _map_entry(path, name, body) for name, body in vms.items()}
+    seen: dict[Path, str] = {}
+    for entry in entries.values():
+        key = entry.onedev_env.resolve()
+        if key in seen:
+            raise BrokerError(
+                EXIT_REFUSED,
+                f"map {path}: VMs {seen[key]} and {entry.name} share {key}",
+            )
+        seen[key] = entry.name
+    return entries
+
+
+def _map_entry(path: Path, name: str, body: object) -> VmEntry:
+    """Validate one [vm.<name>] table."""
+    if not VM_NAME_RE.fullmatch(name) or not isinstance(body, dict):
+        raise BrokerError(EXIT_REFUSED, f"map {path}: bad entry vm.{name}")
+    unknown = set(body) - MAP_KEYS
+    if unknown or set(body) != MAP_KEYS:
+        raise BrokerError(
+            EXIT_REFUSED,
+            f"map {path}: vm.{name} needs exactly {sorted(MAP_KEYS)}",
+        )
+    may = body["may"]
+    if not isinstance(may, list) or not set(may) <= KNOWN_KINDS:
+        raise BrokerError(EXIT_REFUSED, f"map {path}: vm.{name}.may is invalid")
+    env = body["onedev_env"]
+    if not isinstance(env, str) or not env:
+        raise BrokerError(EXIT_REFUSED, f"map {path}: vm.{name}.onedev_env")
+    return VmEntry(name, Path(env).expanduser(), frozenset(may))
+
+
+def read_profile(path: Path) -> Profile:
+    """Parse (never source) an agent env file, as `od_env_value` does."""
+    try:
+        lines = path.read_text().splitlines()
+    except OSError as err:
+        raise BrokerError(EXIT_REFUSED, f"profile {path}: {err}") from err
+    values: dict[str, str] = {}
+    for line in lines:
+        match = re.match(r"\s*(?:export\s+)?([A-Z_]+)=(.*)$", line)
+        if match:
+            values[match[1]] = _unquote(match[2].rstrip())
+    wanted = ("ONEDEV_SERVER_URL", "ONEDEV_ACCESS_TOKEN", "ONEDEV_LOGIN")
+    missing = [key for key in wanted if not values.get(key)]
+    if missing:
+        raise BrokerError(EXIT_REFUSED, f"profile {path} has no {missing[0]}")
+    return Profile(
+        values["ONEDEV_SERVER_URL"].rstrip("/"),
+        values["ONEDEV_ACCESS_TOKEN"],
+        values["ONEDEV_LOGIN"],
+    )
+
+
+def _unquote(value: str) -> str:
+    """Drop one pair of surrounding quotes."""
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return value[1:-1]
+    return value
+
+
+# --- OneDev ------------------------------------------------------------------
+
+
+class OneDev:
+    """The REST calls of the broker; the token never leaves the header."""
+
+    def __init__(self, profile: Profile) -> None:
+        self.profile = profile
+
+    def _call(self, method: str, path: str, body: object = None) -> Any:
+        data = None if body is None else json.dumps(body).encode()
+        request = urllib.request.Request(
+            f"{self.profile.url}/~api{path}",
+            data=data,
+            method=method,
+            headers={
+                "Authorization": f"Bearer {self.profile.token}",
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                text = response.read().decode()
+        except OSError as err:
+            raise BrokerError(EXIT_FAILED, f"OneDev {method} {path}: {err}") from err
+        return json.loads(text) if text.strip() else None
+
+    def login(self) -> str:
+        """Login of the token's account."""
+        return str(self._call("GET", "/users/me")["name"])
+
+    def project_id(self, path: str) -> int:
+        """Id of the project with exactly this path."""
+        query = urllib.parse.urlencode(
+            {"query": f'"Path" is "{path}"', "offset": 0, "count": 2}
+        )
+        found = self._call("GET", f"/projects?{query}")
+        if not isinstance(found, list) or len(found) != 1:
+            raise BrokerError(EXIT_FAILED, f"OneDev project {path} not found")
+        return int(found[0]["id"])
+
+    def open_pr(self, body: dict[str, Any]) -> int:
+        """Open a pull request; returns its id."""
+        return int(self._call("POST", "/pulls", body))
+
+    def pr_number(self, pr_id: int) -> int:
+        """Number of the pull request with this id."""
+        return int(self._call("GET", f"/pulls/{pr_id}")["number"])
+
+
+# --- the VM ------------------------------------------------------------------
+
+
+class LimaGuest:
+    """`limactl shell <vm>` as the guest user `agent`; the VM name is the caller."""
+
+    def __init__(self, vm: str) -> None:
+        self.vm = vm
+
+    def run(
+        self, script: str, args: Sequence[str], stdin: bytes | None, timeout: int
+    ) -> subprocess.CompletedProcess[bytes]:
+        """Run `sh -c script` in the guest with positional arguments."""
+        command = [
+            "limactl", "shell", "--workdir", "/", self.vm,
+            "sudo", "-u", "agent", "-H", "sh", "-c", script, "broker", *args,
+        ]  # fmt: skip
+        return subprocess.run(
+            command,
+            input=stdin or b"",
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        )
+
+
+def vm_running(vm: str) -> bool:
+    """Whether Lima reports the VM as running."""
+    out = subprocess.run(
+        ["limactl", "list", "--json", vm], capture_output=True, text=True, check=False
+    )
+    if out.returncode != 0 or not out.stdout.strip():
+        return False
+    return json.loads(out.stdout.splitlines()[0]).get("status") == "Running"
+
+
+GUEST_PREPARE = r"""
+set -eu
+id="$1"; base="$2"; base_sha="$3"; branch="$4"; login="$5"
+umask 077
+mkdir -p "$HOME/work"
+ws="$HOME/work/$id"
+[ ! -e "$ws" ]
+cat > "$ws.bundle"
+git init -q "$ws"
+git -C "$ws" fetch -q "$ws.bundle" "refs/heads/$base:refs/remotes/base/$base"
+rm -f "$ws.bundle"
+git -C "$ws" checkout -q -b "$branch" "$base_sha"
+git -C "$ws" config user.name "$login"
+git -C "$ws" config user.email "$login@agents.invalid"
+"""
+
+GUEST_AGENT = r"""
+set -eu
+cd "$HOME/work/$1"
+PATH="$HOME/.local/bin:$PATH" claude -p --output-format json \
+    --permission-mode acceptEdits --allowedTools "$2"
+"""
+
+GUEST_COLLECT = r"""
+set -eu
+id="$1"; branch="$2"; base_sha="$3"
+ws="$HOME/work/$id"
+[ "$(git -C "$ws" symbolic-ref --short HEAD)" = "$branch" ] || {
+    echo "HEAD is not on $branch" >&2; exit 10; }
+[ -z "$(git -C "$ws" status --porcelain)" ] || {
+    git -C "$ws" status --short >&2; echo "work tree not clean" >&2; exit 11; }
+[ "$(git -C "$ws" rev-list --count "$base_sha..$branch")" -gt 0 ] || {
+    echo "no commit on $branch" >&2; exit 12; }
+git -C "$ws" bundle create -q "$ws.out.bundle" "refs/heads/$branch" "^$base_sha"
+cat "$ws.out.bundle"
+rm -f "$ws.out.bundle"
+"""
+
+GUEST_CLEANUP = r"""
+set -eu
+rm -rf "$HOME/work/$1" "$HOME/work/$1.bundle" "$HOME/work/$1.out.bundle"
+"""
+
+
+# --- host git ----------------------------------------------------------------
+
+
+def git(repo: Path, *args: str, token: str = "") -> str:
+    """git in the fleet clone; with a token, in the environment of this call."""
+    env = dict(os.environ)
+    if token:
+        env.update(
+            GIT_CONFIG_COUNT="1",
+            GIT_CONFIG_KEY_0="http.extraHeader",
+            GIT_CONFIG_VALUE_0=f"Authorization: Bearer {token}",
+            GIT_TERMINAL_PROMPT="0",
+        )
+    out = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    if out.returncode != 0:
+        raise BrokerError(
+            EXIT_FAILED, f"git {args[0]} failed: {out.stderr.strip()[-400:]}"
+        )
+    return out.stdout
+
+
+def project_path(repo: Path, profile: Profile) -> str:
+    """OneDev project path of the clone; its origin must be on the profile's server."""
+    origin = git(repo, "config", "--get", "remote.origin.url").strip()
+    prefix = profile.url + "/"
+    if not origin.startswith(prefix):
+        raise BrokerError(
+            EXIT_REFUSED, f"origin {origin} is not a project of {profile.url}"
+        )
+    path = origin[len(prefix) :].removesuffix(".git").strip("/")
+    if not re.fullmatch(r"[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*", path):
+        raise BrokerError(EXIT_REFUSED, f"cannot parse a project from {origin}")
+    return path
+
+
+def accept_bundle(
+    repo: Path, bundle: Path, branch: str, base_sha: str, task_id: str
+) -> str:
+    """Check the guest's bundle (§7) and fetch it; returns the branch head sha."""
+    if bundle.stat().st_size > MAX_BUNDLE_BYTES:
+        raise BrokerError(EXIT_REFUSED, "returned bundle is over the size limit")
+    git(repo, "bundle", "verify", "-q", str(bundle))
+    heads = git(repo, "bundle", "list-heads", str(bundle)).split("\n")
+    heads = [line for line in heads if line]
+    if len(heads) != 1 or heads[0].split(" ", 1)[-1] != f"refs/heads/{branch}":
+        raise BrokerError(
+            EXIT_REFUSED, f"bundle must carry only refs/heads/{branch}: {heads}"
+        )
+    head = heads[0].split(" ", 1)[0]
+    if not SHA_RE.fullmatch(head):
+        raise BrokerError(EXIT_REFUSED, f"bad head in bundle: {head}")
+    ref = f"refs/broker/{task_id}"
+    git(repo, "fetch", "-q", "--no-tags", str(bundle), f"+refs/heads/{branch}:{ref}")
+    if git(repo, "rev-parse", ref).strip() != head:
+        raise BrokerError(EXIT_REFUSED, "fetched head differs from the bundle")
+    ancestor = subprocess.run(
+        ["git", "-C", str(repo), "merge-base", "--is-ancestor", base_sha, head],
+        check=False,
+    )
+    if ancestor.returncode != 0:
+        raise BrokerError(EXIT_REFUSED, "the branch does not descend from the base")
+    count = int(git(repo, "rev-list", "--count", f"{base_sha}..{head}"))
+    if not 0 < count <= MAX_COMMITS:
+        raise BrokerError(EXIT_REFUSED, f"{count} commits; expected 1..{MAX_COMMITS}")
+    return head
+
+
+# --- the task ----------------------------------------------------------------
+
+
+@dataclass
+class Task:
+    """One run-task request, as the operator gave it."""
+
+    vm: str
+    repo: str
+    title: str
+    text: str
+    base: str = "master"
+
+
+@dataclass
+class Broker:
+    """The run-task workflow with its collaborators injectable for tests."""
+
+    vms: dict[str, VmEntry]
+    fleet_root: Path
+    log_path: Path
+    forge_for: Callable[[Profile], Forge] = OneDev
+    guest_for: Callable[[str], Guest] = LimaGuest
+    keep_workspace: bool = False
+    agent_timeout: int = AGENT_TIMEOUT_S
+    now: Callable[[], float] = time.time
+
+    def log(self, task_id: str, step: str, **fields: object) -> None:
+        """Append one record to the host log."""
+        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.now()))
+        record = {"at": stamp, "task": task_id, "step": step, **fields}
+        with self.log_path.open("a") as fh:
+            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+    def run(self, task: Task) -> tuple[str, int]:
+        """Run one task end to end; returns (task id, pull request number)."""
+        entry, profile, repo = self._admit(task)
+        task_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(self.now()))
+        task_id += "-" + secrets.token_hex(3)
+        branch = f"agent/{task_id}"
+        self.log(task_id, "admitted", vm=entry.name, repo=task.repo,
+                 account=profile.login, title=task.title)  # fmt: skip
+        try:
+            number = self._run(task, task_id, branch, profile, repo)
+        except BrokerError as err:
+            self.log(task_id, "refused", code=err.code, reason=str(err))
+            raise
+        self.log(task_id, "done", pr=number, branch=branch)
+        return task_id, number
+
+    def _admit(self, task: Task) -> tuple[VmEntry, Profile, Path]:
+        """Every check that needs no VM and no forge write."""
+        entry = self.vms.get(task.vm)
+        if entry is None:
+            raise BrokerError(EXIT_REFUSED, f"VM {task.vm} is not in the map")
+        missing = {"push", "open_pr"} - entry.may
+        if missing:
+            raise BrokerError(EXIT_REFUSED, f"VM {task.vm} may not {sorted(missing)}")
+        if not REPO_RE.fullmatch(task.repo):
+            raise BrokerError(EXIT_REFUSED, f"bad repository name {task.repo}")
+        repo = self.fleet_root / task.repo
+        if not (repo / ".git").exists():
+            raise BrokerError(EXIT_REFUSED, f"{task.repo} is not in the fleet")
+        if not task.text.strip() or len(task.text.encode()) > MAX_TASK_BYTES:
+            raise BrokerError(EXIT_REFUSED, "task text is empty or too large")
+        if not task.title.strip() or len(task.title) > 200 or "\n" in task.title:
+            raise BrokerError(EXIT_REFUSED, "title must be one line of 1..200 chars")
+        profile = read_profile(entry.onedev_env)
+        actual = self.forge_for(profile).login()
+        if actual != profile.login:
+            raise BrokerError(
+                EXIT_REFUSED,
+                f"token of {entry.onedev_env} is {actual}, not {profile.login}",
+            )
+        return entry, profile, repo
+
+    def _run(
+        self, task: Task, task_id: str, branch: str, profile: Profile, repo: Path
+    ) -> int:
+        forge = self.forge_for(profile)
+        path = project_path(repo, profile)
+        git(repo, "fetch", "-q", "--no-tags", "origin",
+            f"+refs/heads/{task.base}:refs/remotes/origin/{task.base}",
+            token=profile.token)  # fmt: skip
+        base_sha = git(repo, "rev-parse", f"refs/remotes/origin/{task.base}").strip()
+        guest = self.guest_for(task.vm)
+        with tempfile.TemporaryDirectory(prefix="broker-") as tmp:
+            out_bundle = Path(tmp) / "out.bundle"
+            self._prepare(guest, repo, task, task_id, branch, base_sha, profile, tmp)
+            try:
+                self._agent(guest, task, task_id, branch)
+                out_bundle.write_bytes(self._collect(guest, task_id, branch, base_sha))
+            finally:
+                if not self.keep_workspace:
+                    guest.run(GUEST_CLEANUP, [task_id], None, 120)
+            head = accept_bundle(repo, out_bundle, branch, base_sha, task_id)
+        self.log(task_id, "accepted", head=head, base=base_sha)
+        git(repo, "push", "-q", "origin", f"{head}:refs/heads/{branch}",
+            token=profile.token)  # fmt: skip
+        self.log(task_id, "pushed", branch=branch, head=head)
+        return self._open_pr(forge, path, task, task_id, branch, base_sha, head)
+
+    def _prepare(
+        self,
+        guest: Guest,
+        repo: Path,
+        task: Task,
+        task_id: str,
+        branch: str,
+        base_sha: str,
+        profile: Profile,
+        tmp: str,
+    ) -> None:
+        """Hand the guest a bundle of the base branch and a fresh workspace."""
+        clean = _bundle_with_branch(repo, base_sha, task.base, Path(tmp))
+        done = guest.run(
+            GUEST_PREPARE,
+            [task_id, task.base, base_sha, branch, profile.login],
+            clean.read_bytes(),
+            300,
+        )
+        _check_guest(done, "prepare the workspace")
+        self.log(task_id, "prepared", base=base_sha)
+
+    def _agent(self, guest: Guest, task: Task, task_id: str, branch: str) -> None:
+        """Run Claude Code in the guest on the task."""
+        prompt = PROMPT_RULES.format(branch=branch) + task.text
+        started = self.now()
+        done = guest.run(
+            GUEST_AGENT, [task_id, GUEST_TOOLS], prompt.encode(), self.agent_timeout
+        )
+        summary = _agent_summary(done.stdout)
+        self.log(task_id, "agent", code=done.returncode,
+                 seconds=round(self.now() - started), **summary)  # fmt: skip
+        if done.returncode != 0:
+            raise BrokerError(
+                EXIT_FAILED,
+                f"agent exited {done.returncode}: {done.stderr.decode()[-400:]}",
+            )
+
+    def _collect(self, guest: Guest, task_id: str, branch: str, base: str) -> bytes:
+        """Take back the bundle of the agent's branch."""
+        done = guest.run(GUEST_COLLECT, [task_id, branch, base], None, 300)
+        if done.returncode in (10, 11, 12):
+            raise BrokerError(EXIT_NOTHING, done.stderr.decode().strip()[-400:])
+        _check_guest(done, "collect the branch")
+        return done.stdout
+
+    def _open_pr(
+        self,
+        forge: Forge,
+        path: str,
+        task: Task,
+        task_id: str,
+        branch: str,
+        base_sha: str,
+        head: str,
+    ) -> int:
+        """Open the pull request as the VM's account."""
+        project = forge.project_id(path)
+        description = (
+            f"{task.text.strip()}\n\n---\n"
+            f"Opened by the agent VM broker: VM `{task.vm}`, task `{task_id}`, "
+            f"base `{base_sha[:12]}`, head `{head[:12]}`."
+        )
+        pr_id = forge.open_pr(
+            {
+                "targetProjectId": project,
+                "sourceProjectId": project,
+                "targetBranch": task.base,
+                "sourceBranch": branch,
+                "title": task.title,
+                "description": description,
+                "mergeStrategy": MERGE_STRATEGY,
+                "reviewerIds": [],
+                "assigneeIds": [],
+            }
+        )
+        number = forge.pr_number(pr_id)
+        self.log(task_id, "opened", pr=number, pr_id=pr_id)
+        return number
+
+
+def _bundle_with_branch(repo: Path, sha: str, base: str, tmp: Path) -> Path:
+    """A bundle whose only ref is refs/heads/<base> at sha, in a scratch repo.
+
+    The fleet clone's own refs (remotes, review refs) stay out of it.
+    """
+    scratch = tmp / "scratch.git"
+    subprocess.run(
+        ["git", "init", "-q", "--bare", str(scratch)], check=True, capture_output=True
+    )
+    git(scratch, "fetch", "-q", "--no-tags", str(repo), f"{sha}:refs/heads/{base}")
+    bundle = tmp / "base-only.bundle"
+    git(scratch, "bundle", "create", "-q", str(bundle), f"refs/heads/{base}")
+    return bundle
+
+
+def _check_guest(done: subprocess.CompletedProcess[bytes], what: str) -> None:
+    """Turn a failed guest step into a failure with its stderr."""
+    if done.returncode != 0:
+        raise BrokerError(
+            EXIT_FAILED,
+            f"could not {what} in the VM (exit {done.returncode}): "
+            f"{done.stderr.decode()[-400:]}",
+        )
+
+
+def _agent_summary(stdout: bytes) -> dict[str, object]:
+    """The fields of Claude Code's JSON result worth keeping in the log."""
+    try:
+        result = json.loads(stdout.decode())
+    except ValueError:
+        return {"result": "unparsed output"}
+    if not isinstance(result, dict):
+        return {"result": "unparsed output"}
+    keep = ("is_error", "num_turns", "total_cost_usd", "duration_ms")
+    summary: dict[str, object] = {key: result.get(key) for key in keep}
+    summary["result"] = str(result.get("result", ""))[:500]
+    return summary
+
+
+# --- CLI ---------------------------------------------------------------------
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Entry point."""
+    args = _parse(argv)
+    try:
+        vms = load_map(args.map)
+        if args.command == "check-map":
+            for entry in vms.values():
+                profile = read_profile(entry.onedev_env)
+                print(f"{entry.name}: {profile.login} may {sorted(entry.may)}")
+            return EXIT_OK
+        if not vm_running(args.vm):
+            raise BrokerError(EXIT_REFUSED, f"VM {args.vm} is not running")
+        broker = Broker(
+            vms,
+            args.fleet_root.expanduser(),
+            args.log.expanduser(),
+            keep_workspace=args.keep_workspace,
+        )
+        task = Task(args.vm, args.repo, args.title, args.task_file.read_text())
+        task_id, number = broker.run(task)
+    except BrokerError as err:
+        print(f"agent_vm_broker: {err}", file=sys.stderr)
+        return err.code
+    print(f"task {task_id}: pull request #{number} opened on {args.repo}")
+    return EXIT_OK
+
+
+def _parse(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--map", type=Path, default=DEFAULT_MAP)
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("check-map", help="validate the map and the env files")
+    run = sub.add_parser("run-task", help="run one task in a VM, open a PR")
+    run.add_argument("--vm", required=True)
+    run.add_argument("--repo", required=True)
+    run.add_argument("--task-file", type=Path, required=True)
+    run.add_argument("--title", required=True)
+    run.add_argument("--fleet-root", type=Path, default=DEFAULT_FLEET_ROOT)
+    run.add_argument("--log", type=Path, default=DEFAULT_LOG)
+    run.add_argument("--keep-workspace", action="store_true")
+    return parser.parse_args(argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

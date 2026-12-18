@@ -503,3 +503,98 @@ def test_kit_gets_no_credential_and_cannot_prompt(od: OneDevFleet) -> None:
     )
     # An empty last value resets the helper list, whatever the machine has.
     assert helper.endswith("store,,"), helper
+
+
+# --- --publish-only: the publish half for a model run made in an agent VM ---
+
+
+def _full_runs(od: OneDevFleet) -> list[str]:
+    return [
+        line for line in od.kit_calls().splitlines() if "--fingerprint-only" not in line
+    ]
+
+
+def _guest_verdict(od: OneDevFleet, fp: dict[str, str]) -> Path:
+    """The verdict file a model run elsewhere hands over (made here by the
+    existing dry-run, which is what the guest half runs)."""
+    verdict = od.tmp / "guest-verdict.txt"
+    res = od.run("demo", "7", "--dry-run", "--write-verdict", str(verdict), **fp)
+    assert res.returncode == 0, res.stderr
+    ledger = od.tmp / "review-budget" / "onedev_team_demo-7.log"
+    ledger.unlink()  # the guest's round is charged by the host, not here
+    od.local_log.unlink()
+    return verdict
+
+
+def test_publish_only_publishes_the_file_and_charges_the_round(
+    od: OneDevFleet,
+) -> None:
+    od.write_kit(LOCAL_SH_FP_STUB)
+    fp = {"REVIEW_STUB_FP": "e" * 64}
+    verdict = _guest_verdict(od, fp)
+    res = od.run("demo", "7", "--publish-only", str(verdict), **fp)
+    assert res.returncode == 0, res.stderr
+    assert _full_runs(od) == []
+    (comment,) = od.state()["comments"]
+    assert "stub verdict body" in comment["content"]
+    assert od.state()["reviews"][0]["status"] == "APPROVED"
+    ledger = od.tmp / "review-budget" / "onedev_team_demo-7.log"
+    assert len(ledger.read_text().splitlines()) == 1
+
+
+def test_publish_only_without_the_file_refuses_and_never_runs_the_model(
+    od: OneDevFleet,
+) -> None:
+    od.write_kit(LOCAL_SH_FP_STUB)
+    fp = {"REVIEW_STUB_FP": "e" * 64}
+    res = od.run("demo", "7", "--publish-only", str(od.tmp / "missing"), **fp)
+    assert res.returncode == 2
+    assert "the model was not called" in res.stderr
+    assert _full_runs(od) == []
+    assert od.state()["comments"] == []
+
+
+def test_publish_only_of_another_input_refuses(od: OneDevFleet) -> None:
+    """The host recomputes the fingerprint; a file for other input is a miss."""
+    od.write_kit(LOCAL_SH_FP_STUB)
+    verdict = _guest_verdict(od, {"REVIEW_STUB_FP": "e" * 64})
+    res = od.run("demo", "7", "--publish-only", str(verdict), REVIEW_STUB_FP="d" * 64)
+    assert res.returncode == 2
+    assert "did not match" in res.stderr
+    assert _full_runs(od) == []
+    assert od.state()["comments"] == []
+
+
+def test_publish_only_without_a_fingerprint_refuses(od: OneDevFleet) -> None:
+    verdict = od.tmp / "v.txt"
+    verdict.write_text("codex-terminal-review-verdict/v1\n")
+    res = od.run("demo", "7", "--publish-only", str(verdict))
+    assert res.returncode == 2
+    assert "without fp" in res.stderr
+    assert od.state()["comments"] == []
+
+
+def test_publish_only_obeys_the_stop_rule(od: OneDevFleet) -> None:
+    od.write_kit(LOCAL_SH_FP_STUB)
+    fp = {"REVIEW_STUB_FP": "e" * 64}
+    verdict = _guest_verdict(od, fp)
+    old = "c" * 40
+    od.write_state(
+        updates=[
+            {"id": 49, "headCommitHash": old, "requestId": 31},
+            {"id": 50, "headCommitHash": od.head_sha, "requestId": 31},
+        ],
+        reviews=[{"requestId": 31, "userId": 6, "updateId": 49, "status": "PENDING"}],
+        comments=[od.verdict_comment("APPROVED", old)],
+    )
+    res = od.run("demo", "7", "--publish-only", str(verdict), **fp)
+    assert res.returncode == 6, res.stderr
+    assert len(od.state()["comments"]) == 1
+
+
+@pytest.mark.parametrize("other", [["--dry-run"], ["--write-verdict", "x"]])
+def test_publish_only_is_not_combined_with_a_model_run(
+    od: OneDevFleet, other: list[str]
+) -> None:
+    res = od.run("demo", "7", "--publish-only", "v", *other)
+    assert res.returncode == 2

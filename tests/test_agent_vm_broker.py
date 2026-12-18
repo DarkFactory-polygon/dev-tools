@@ -1,0 +1,356 @@
+"""agent_vm_broker.py: the host side of an agent task run in a VM.
+
+The VM is replaced by a local `sh` with its own HOME and a fake `claude`
+that edits and commits; the forge by an in-memory OneDev; the origin by a
+bare repository reached through `url.<path>.insteadOf`. No network, no VM.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+import agent_vm_broker as b
+
+SERVER = "http://onedev.test:6610"
+PROJECT = "team/demo"
+TOKEN = "stub-token-not-a-secret"
+
+
+def _git(*args: str, cwd: Path) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
+    ).stdout
+
+
+FAKE_CLAUDE = r"""#!/bin/sh
+cat > "$HOME/prompt.txt"
+case "${FAKE_AGENT:-commit}" in
+    commit) echo "agent line" >> README.md; git add README.md
+            git commit -q -m "docs: agent line" ;;
+    dirty) echo "left over" >> README.md ;;
+    none) : ;;
+    fail) echo "boom" >&2; exit 1 ;;
+esac
+printf '{"is_error": false, "num_turns": 3, "total_cost_usd": 0.01, "result": "ok"}'
+"""
+
+
+class LocalGuest:
+    """The guest shell, run locally with a HOME of its own."""
+
+    def __init__(self, home: Path, mode: str) -> None:
+        self.home = home
+        self.mode = mode
+        self.calls: list[tuple[list[str], bytes]] = []
+
+    def run(
+        self, script: str, args: Sequence[str], stdin: bytes | None, timeout: int
+    ) -> subprocess.CompletedProcess[bytes]:
+        self.calls.append(([script, *args], stdin or b""))
+        env = {
+            "HOME": str(self.home),
+            "PATH": os.environ["PATH"],
+            "FAKE_AGENT": self.mode,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+        }
+        return subprocess.run(
+            ["sh", "-c", script, "broker", *args],
+            input=stdin or b"",
+            capture_output=True,
+            env=env,
+            timeout=timeout,
+            check=False,
+        )
+
+
+class FakeForge:
+    """OneDev as the broker sees it."""
+
+    def __init__(self, login: str) -> None:
+        self._login = login
+        self.opened: list[dict[str, Any]] = []
+
+    def login(self) -> str:
+        return self._login
+
+    def project_id(self, path: str) -> int:
+        assert path == PROJECT
+        return 12
+
+    def open_pr(self, body: dict[str, Any]) -> int:
+        self.opened.append(body)
+        return 501
+
+    def pr_number(self, pr_id: int) -> int:
+        assert pr_id == 501
+        return 9
+
+
+class World:
+    """A fleet clone, its origin, a map, a profile and a guest home."""
+
+    def __init__(self, tmp: Path) -> None:
+        self.tmp = tmp
+        self.origin = tmp / "origin.git"
+        seed = tmp / "seed"
+        seed.mkdir()
+        _git("init", "-q", "-b", "master", cwd=seed)
+        _git("config", "user.email", "t@t", cwd=seed)
+        _git("config", "user.name", "t", cwd=seed)
+        (seed / "README.md").write_text("demo\n")
+        _git("add", ".", cwd=seed)
+        _git("commit", "-q", "-m", "init", cwd=seed)
+        _git("clone", "-q", "--bare", str(seed), str(self.origin), cwd=tmp)
+        self.fleet = tmp / "fleet"
+        self.fleet.mkdir()
+        self.repo = self.fleet / "demo"
+        _git("clone", "-q", str(self.origin), str(self.repo), cwd=tmp)
+        url = f"{SERVER}/{PROJECT}"
+        _git("remote", "set-url", "origin", url, cwd=self.repo)
+        _git("config", f"url.{self.origin}.insteadOf", url, cwd=self.repo)
+        self.base_sha = _git("rev-parse", "HEAD", cwd=self.repo).strip()
+        self.env_file = tmp / "claude.env"
+        self.env_file.write_text(
+            f"ONEDEV_SERVER_URL={SERVER}/\n"
+            f"export ONEDEV_ACCESS_TOKEN='{TOKEN}'\n"
+            "ONEDEV_LOGIN=claudebot\n"
+        )
+        self.map_file = tmp / "vms.toml"
+        self.map_file.write_text(
+            "[vm.claude-agent]\n"
+            f'onedev_env = "{self.env_file}"\n'
+            'may = ["push", "open_pr"]\n'
+        )
+        self.home = tmp / "guest-home"
+        (self.home / ".local/bin").mkdir(parents=True)
+        claude = self.home / ".local/bin/claude"
+        claude.write_text(FAKE_CLAUDE)
+        claude.chmod(0o755)
+        self.log = tmp / "log.jsonl"
+        self.forge = FakeForge("claudebot")
+
+    def broker(self, mode: str = "commit") -> tuple[b.Broker, LocalGuest]:
+        guest = LocalGuest(self.home, mode)
+        broker = b.Broker(
+            b.load_map(self.map_file),
+            self.fleet,
+            self.log,
+            forge_for=lambda _profile: self.forge,
+            guest_for=lambda _vm: guest,
+        )
+        return broker, guest
+
+    def task(self, vm: str = "claude-agent") -> b.Task:
+        return b.Task(vm, "demo", "docs: add a line", "Add one line to README.md.")
+
+    def records(self) -> list[dict[str, Any]]:
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def origin_branches(self) -> list[str]:
+        out = _git("for-each-ref", "--format=%(refname)", "refs/heads", cwd=self.origin)
+        return out.split()
+
+
+@pytest.fixture
+def world(tmp_path: Path) -> World:
+    return World(tmp_path)
+
+
+def test_task_becomes_a_pushed_branch_and_a_pull_request(world: World) -> None:
+    broker, _ = world.broker()
+    task_id, number = broker.run(world.task())
+    assert number == 9
+    branch = f"agent/{task_id}"
+    assert f"refs/heads/{branch}" in world.origin_branches()
+    head = _git("rev-parse", branch, cwd=world.origin).strip()
+    assert _git("log", "-1", "--format=%an %s", head, cwd=world.origin).strip() == (
+        "claudebot docs: agent line"
+    )
+    (body,) = world.forge.opened
+    assert body["sourceBranch"] == branch
+    assert body["targetBranch"] == "master"
+    assert body["title"] == "docs: add a line"
+    assert body["mergeStrategy"] == b.MERGE_STRATEGY
+    assert "Add one line to README.md." in body["description"]
+    steps = [r["step"] for r in world.records()]
+    assert steps == [
+        "admitted", "prepared", "agent", "accepted", "pushed", "opened", "done",
+    ]  # fmt: skip
+    # The workspace is gone after the run.
+    assert not any((world.home / "work").iterdir())
+
+
+def test_guest_never_sees_the_token_or_the_forge(world: World) -> None:
+    broker, guest = world.broker()
+    broker.run(world.task())
+    for argv, stdin in guest.calls:
+        seen = " ".join(argv).encode() + stdin
+        assert TOKEN.encode() not in seen
+        assert SERVER.encode() not in seen
+        assert str(world.fleet).encode() not in seen
+    prompt = (world.home / "prompt.txt").read_text()
+    assert "Add one line to README.md." in prompt
+
+
+def test_base_bundle_carries_only_the_base_branch(world: World) -> None:
+    _git("update-ref", "refs/review/pr-7", world.base_sha, cwd=world.repo)
+    broker, guest = world.broker()
+    broker.run(world.task())
+    bundle = world.tmp / "handed.bundle"
+    bundle.write_bytes(guest.calls[0][1])
+    heads = _git("bundle", "list-heads", str(bundle), cwd=world.repo).split("\n")
+    assert [h.split(" ")[1] for h in heads if h] == ["refs/heads/master"]
+
+
+def test_vm_not_in_the_map_is_refused(world: World) -> None:
+    broker, _ = world.broker()
+    with pytest.raises(b.BrokerError) as err:
+        broker.run(world.task(vm="codex-agent"))
+    assert err.value.code == b.EXIT_REFUSED
+
+
+def test_vm_that_may_not_push_is_refused(world: World) -> None:
+    world.map_file.write_text(
+        f'[vm.claude-agent]\nonedev_env = "{world.env_file}"\nmay = ["merge"]\n'
+    )
+    broker, guest = world.broker()
+    with pytest.raises(b.BrokerError, match="may not"):
+        broker.run(world.task())
+    assert guest.calls == []
+
+
+def test_token_of_another_account_is_refused(world: World) -> None:
+    world.forge = FakeForge("codex")
+    broker, guest = world.broker()
+    with pytest.raises(b.BrokerError, match="is codex, not claudebot"):
+        broker.run(world.task())
+    assert guest.calls == []
+
+
+@pytest.mark.parametrize(
+    ("mode", "reason"), [("dirty", "not clean"), ("none", "no commit")]
+)
+def test_nothing_pushable_pushes_nothing(world: World, mode: str, reason: str) -> None:
+    broker, _ = world.broker(mode)
+    with pytest.raises(b.BrokerError, match=reason) as err:
+        broker.run(world.task())
+    assert err.value.code == b.EXIT_NOTHING
+    assert world.origin_branches() == ["refs/heads/master"]
+    assert world.forge.opened == []
+    assert world.records()[-1]["step"] == "refused"
+
+
+def test_failed_agent_is_a_failure(world: World) -> None:
+    broker, _ = world.broker("fail")
+    with pytest.raises(b.BrokerError, match="agent exited 1") as err:
+        broker.run(world.task())
+    assert err.value.code == b.EXIT_FAILED
+    assert world.forge.opened == []
+
+
+def _bundle(world: World, *refs: str) -> Path:
+    path = world.tmp / "evil.bundle"
+    _git("bundle", "create", "-q", str(path), *refs, cwd=world.repo)
+    return path
+
+
+def _commit_on(world: World, branch: str, start: str) -> str:
+    _git("checkout", "-q", "-b", branch, start, cwd=world.repo)
+    _git("-c", "user.name=x", "-c", "user.email=x@x", "commit", "-q",
+         "--allow-empty", "-m", "x", cwd=world.repo)  # fmt: skip
+    return _git("rev-parse", "HEAD", cwd=world.repo).strip()
+
+
+def test_bundle_with_another_ref_is_refused(world: World) -> None:
+    branch = "agent/20261218T000000Z-abcdef"
+    _commit_on(world, branch, "master")
+    bundle = _bundle(world, f"refs/heads/{branch}", "refs/heads/master")
+    with pytest.raises(b.BrokerError, match="only refs/heads/"):
+        b.accept_bundle(world.repo, bundle, branch, world.base_sha, "t1")
+
+
+def test_bundle_with_a_tag_is_refused(world: World) -> None:
+    branch = "agent/20261218T000000Z-abcdef"
+    _commit_on(world, branch, "master")
+    _git("tag", "v9", cwd=world.repo)
+    bundle = _bundle(
+        world, f"refs/heads/{branch}", "refs/tags/v9", f"^{world.base_sha}"
+    )
+    with pytest.raises(b.BrokerError, match="only refs/heads/"):
+        b.accept_bundle(world.repo, bundle, branch, world.base_sha, "t1")
+
+
+def test_bundle_not_on_the_base_is_refused(world: World) -> None:
+    branch = "agent/20261218T000000Z-abcdef"
+    _git("checkout", "-q", "--orphan", branch, cwd=world.repo)
+    _git("-c", "user.name=x", "-c", "user.email=x@x", "commit", "-q",
+         "-m", "orphan", cwd=world.repo)  # fmt: skip
+    bundle = _bundle(world, f"refs/heads/{branch}")
+    with pytest.raises(b.BrokerError, match="does not descend"):
+        b.accept_bundle(world.repo, bundle, branch, world.base_sha, "t1")
+
+
+def test_good_bundle_is_fetched_under_a_broker_ref(world: World) -> None:
+    branch = "agent/20261218T000000Z-abcdef"
+    head = _commit_on(world, branch, "master")
+    bundle = _bundle(world, f"refs/heads/{branch}", f"^{world.base_sha}")
+    assert b.accept_bundle(world.repo, bundle, branch, world.base_sha, "t1") == head
+    assert _git("rev-parse", "refs/broker/t1", cwd=world.repo).strip() == head
+
+
+def test_two_vms_on_one_account_are_refused(world: World) -> None:
+    world.map_file.write_text(
+        f'[vm.a]\nonedev_env = "{world.env_file}"\nmay = ["push"]\n'
+        f'[vm.b]\nonedev_env = "{world.env_file}"\nmay = ["push"]\n'
+    )
+    with pytest.raises(b.BrokerError, match="share"):
+        b.load_map(world.map_file)
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        'onedev_env = "x"\nmay = ["push"]\naccount = "codex"\n',
+        'onedev_env = "x"\nmay = ["steal"]\n',
+        'may = ["push"]\n',
+    ],
+)
+def test_malformed_map_entry_is_refused(world: World, table: str) -> None:
+    world.map_file.write_text("[vm.a]\n" + table)
+    with pytest.raises(b.BrokerError):
+        b.load_map(world.map_file)
+
+
+def test_profile_is_parsed_like_the_shell_layer(world: World) -> None:
+    world.env_file.write_text(
+        "ONEDEV_LOGIN=old\n"
+        f'  export ONEDEV_SERVER_URL="{SERVER}/"\n'
+        "ONEDEV_ACCESS_TOKEN=abc\n"
+        "ONEDEV_LOGIN=claudebot\n"
+        "ONEDEV_EXTRA=$(touch /tmp/pwned)\n"
+    )
+    profile = b.read_profile(world.env_file)
+    assert (profile.url, profile.token, profile.login) == (SERVER, "abc", "claudebot")
+    assert "abc" not in repr(profile)
+
+
+def test_profile_without_a_token_is_refused(world: World) -> None:
+    world.env_file.write_text(f"ONEDEV_SERVER_URL={SERVER}\nONEDEV_LOGIN=claudebot\n")
+    with pytest.raises(b.BrokerError, match="ONEDEV_ACCESS_TOKEN"):
+        b.read_profile(world.env_file)
+
+
+def test_origin_on_another_server_is_refused(world: World) -> None:
+    _git("remote", "set-url", "origin", "http://elsewhere/team/demo", cwd=world.repo)
+    broker, guest = world.broker()
+    with pytest.raises(b.BrokerError, match="is not a project of"):
+        broker.run(world.task())
+    assert guest.calls == []
