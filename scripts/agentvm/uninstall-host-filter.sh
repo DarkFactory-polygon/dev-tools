@@ -6,27 +6,36 @@ set -eu
 VMS="${AGENTVM_VMS:-claude-agent codex-agent}"
 VM_USER=_agentvm VM_HOME=/private/var/agentvm LIMACTL=/opt/homebrew/bin/limactl
 ANCHOR=com.apple/250.DarkFactoryAgentVM PLIST=/Library/LaunchDaemons/com.darkfactory.agentvm-pf.plist
-# chown a tree that _agentvm controlled. The tree is static first: every _agentvm process is
-# killed, and none can start (the account has no shell and no password, no cron or launchd
-# job, and its sudoers grant is absent while this runs), so only root touches the tree
-# below. Sockets are removed; any entry that is not a directory or a single-link regular
-# file (a planted hard or symbolic link) aborts; ACLs, immutable/append flags, setuid/setgid
+# chown a tree that _agentvm controlled. Every _agentvm process and launchd job is stopped,
+# then the tree is moved into a fresh root-only (0700) staging directory, where no
+# _agentvm process can reach it, and checked and chowned there before it is moved back.
+# Sockets are removed; any entry that is not a directory or a single-link regular file
+# (a planted hard or symbolic link) aborts; ACLs, immutable/append flags, setuid/setgid
 # and group/other write are stripped before the owner changes.
 safe_chown() {  # owner:group dir
-  pkill -KILL -u _agentvm 2>/dev/null || true
+  launchctl bootout "user/$(id -u _agentvm)" 2>/dev/null || true
+  pkill -KILL -u _agentvm 2>/dev/null || true; pkill -KILL -U _agentvm 2>/dev/null || true
   sleep 1
-  if pgrep -u _agentvm >/dev/null 2>&1; then echo "_agentvm processes survive" >&2; exit 1; fi
-  find -P "$2" -xdev -type s -delete
-  bad=$(find -P "$2" -xdev ! -type d ! \( -type f -links 1 \) -print)
-  if [ -n "$bad" ]; then
-    printf 'refusing, not a directory or single-link file:
-%s
-' "$bad" >&2; exit 1
+  if pgrep -u _agentvm >/dev/null 2>&1 || pgrep -U _agentvm >/dev/null 2>&1; then
+    echo "_agentvm processes survive" >&2; exit 1
   fi
-  find -P "$2" -xdev \( -type d -o -type f \) -exec chflags -h nouchg,noschg,nouappnd,nosappnd {} +
-  find -P "$2" -xdev \( -type d -o -type f \) -exec chmod -h -N {} + 2>/dev/null || true
-  find -P "$2" -xdev \( -type d -o -type f \) -exec chmod -h u-s,g-s,go-w {} +
-  find -P "$2" -xdev \( -type d -o -type f \) -exec chown -h "$1" {} +
+  stage=$(mktemp -d "$(dirname "$2")/.agentvm-stage.XXXXXX")
+  chown root:wheel "$stage"; chmod 700 "$stage"
+  mv "$2" "$stage/t"
+  t="$stage/t"
+  find -P "$t" -xdev -type s -delete
+  bad=$(find -P "$t" -xdev ! -type d ! \( -type f -links 1 \) -print)
+  if [ -n "$bad" ]; then
+    printf 'refusing, not a directory or single-link file (left in %s):
+%s
+' "$stage" "$bad" >&2
+    exit 1
+  fi
+  find -P "$t" -xdev \( -type d -o -type f \) -exec chflags -h nouchg,noschg,nouappnd,nosappnd {} +
+  find -P "$t" -xdev \( -type d -o -type f \) -exec chmod -h -N {} + 2>/dev/null || true
+  find -P "$t" -xdev \( -type d -o -type f \) -exec chmod -h u-s,g-s,go-w {} +
+  find -P "$t" -xdev \( -type d -o -type f \) -exec chown -h "$1" {} +
+  mv "$t" "$2"; rmdir "$stage"
 }
 [ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
 OWNER=${SUDO_USER:?run with sudo from the owner account}
