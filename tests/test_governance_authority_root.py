@@ -36,6 +36,11 @@ def test_prefixes_read_from_the_ssot_file() -> None:
         # такого PR открыл бы дорогу следующему уже без гварда.
         "contracts/approval-branches/",
         "merge-pr.sh",
+        # Брокер агентов в VM (спека 2026-12-18-agent-vm-forge-broker):
+        # держит токены агентов и выбирает аккаунт форжа по VM — граница
+        # доверия, решение владельца 2026-12-18 (#66).
+        "agent_vm_broker.py",
+        "tests/test_agent_vm_broker",
         # Вход человеческого акта (D6) — той же категории (ревью #233).
         "human-merge.sh",
         # Координаты источника политики подписи (спека approval-policy S8):
