@@ -23,10 +23,13 @@ safe_chown() {  # owner:group dir
   if pgrep -u _agentvm >/dev/null 2>&1 || pgrep -U _agentvm >/dev/null 2>&1; then
     echo "_agentvm processes survive" >&2; exit 1
   fi
-  stage=$(mktemp -d "$(dirname "$2")/.agentvm-stage.XXXXXX")
-  chown root:wheel "$stage"; chmod 700 "$stage"
+  # The staging parent is root-owned on the same volume, so _agentvm can rename nothing on
+  # the path; paths below are relative to the stage itself.
+  install -d -o root -g wheel -m 700 "${AGENTVM_STAGE_ROOT:-/private/var/db/darkfactory-agentvm}"
+  stage=$(mktemp -d "${AGENTVM_STAGE_ROOT:-/private/var/db/darkfactory-agentvm}/stage.XXXXXX")
   mv "$2" "$stage/t"
-  t="$stage/t"
+  cd "$stage"
+  t=./t
   find -P "$t" -xdev -type s -delete
   bad=$(find -P "$t" -xdev ! -type d ! \( -type f -links 1 \) -print)
   if [ -n "$bad" ]; then
@@ -39,7 +42,7 @@ safe_chown() {  # owner:group dir
   find -P "$t" -xdev \( -type d -o -type f \) -exec chmod -h -N {} + 2>/dev/null || true
   find -P "$t" -xdev \( -type d -o -type f \) -exec chmod -h u-s,g-s,go-w {} +
   find -P "$t" -xdev \( -type d -o -type f \) -exec chown -h "$1" {} +
-  mv "$t" "$2"; rmdir "$stage"
+  mv "$t" "$2"; cd /; rmdir "$stage"
 }
 [ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
 OWNER=${SUDO_USER:?run with sudo from the owner account}
