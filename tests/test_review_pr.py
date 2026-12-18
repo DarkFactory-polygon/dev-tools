@@ -3295,3 +3295,30 @@ def test_forge_calls_live_only_in_the_forge_layer() -> None:
         )
         for name in FORGE_FUNCTIONS:
             assert f"{name}() {{" in layer, (forge, name)
+
+
+@needs_jq
+def test_publish_only_without_a_file_attests_a_prose_pr(fleet: Fleet) -> None:
+    """The broker's host path for a prose PR (agent_vm_broker review):
+    `--publish-only` with no verdict file publishes the attestation."""
+    _seed_files(fleet, "docs/guide.md")
+    res = fleet.run("demo", "7", "--publish-only", str(fleet.tmp / "none"))
+    assert res.returncode == 0, res.stderr
+    assert _kit_calls(fleet) == []
+    assert "kind=prose-only" in fleet.body_out.read_text()
+
+
+def test_publish_only_without_a_file_never_reviews_code(fleet: Fleet) -> None:
+    """If a push turned the PR into code after the broker classified it, the
+    same call refuses instead of running the model on the host."""
+    fleet.write_kit(LOCAL_SH_FP_STUB)
+    res = fleet.run(
+        "demo",
+        "7",
+        "--publish-only",
+        str(fleet.tmp / "none"),
+        REVIEW_STUB_FP="e" * 64,
+    )
+    assert res.returncode == 2
+    assert [c for c in _kit_calls(fleet) if "--fingerprint-only" not in c] == []
+    assert "gh pr review" not in fleet.gh_calls()

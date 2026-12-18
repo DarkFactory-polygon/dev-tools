@@ -614,10 +614,15 @@ class Broker:
         if not include_prose:
             scope = _host([*review_pr, "--print-scope"], env, "classify the PR")
             if scope.strip() == "prose":
-                done = subprocess.run(
-                    [*review_pr, "--harness", "codex"],
-                    env=env, capture_output=True, text=True, check=False,
-                )  # fmt: skip
+                # --publish-only with no verdict file: a prose-only head gets
+                # its scope attestation; if a push made it code meanwhile,
+                # review-pr.sh refuses (2) instead of calling the model here.
+                with tempfile.TemporaryDirectory(prefix="broker-") as tmp:
+                    done = subprocess.run(
+                        [*review_pr, "--publish-only", f"{tmp}/none",
+                         "--harness", "codex"],
+                        env=env, capture_output=True, text=True, check=False,
+                    )  # fmt: skip
                 sys.stderr.write(done.stderr)
                 sys.stdout.write(done.stdout)
                 self.log(task_id, "scope-attested", code=done.returncode)
