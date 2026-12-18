@@ -74,6 +74,7 @@ KNOWN_KINDS = frozenset(
 MAP_KEYS = frozenset({"onedev_env", "may"})
 DEFAULT_MAP = Path("~/.config/darkfactory/broker/vms.toml")
 DEFAULT_LOG = Path("~/.local/state/darkfactory/broker/log.jsonl")
+DEVTOOLS = Path(__file__).resolve().parent
 DEFAULT_FLEET_ROOT = Path("~/labs/DarkFactory-polygon/onedev-fleet")
 MAX_TASK_BYTES = 64 * 1024
 MAX_BUNDLE_BYTES = 20 * 1024 * 1024
@@ -420,6 +421,32 @@ cat "$ws.out.bundle"
 rm -f "$ws.out.bundle"
 """
 
+GUEST_PUT = r"""
+set -eu
+umask 077
+mkdir -p "$HOME/work/$1"
+case "$2" in devtools.bundle|repo.bundle|facts.json) ;; *) exit 9 ;; esac
+cat > "$HOME/work/$1/$2"
+"""
+
+GUEST_REVIEW = r"""
+set -eu
+id="$1"; repo="$2"; pr="$3"; base="$4"
+shift 4
+ws="$HOME/work/$id"
+git clone -q -b master "$ws/devtools.bundle" "$ws/devtools"
+mkdir -p "$ws/fleet"
+git clone -q -b "$base" "$ws/repo.bundle" "$ws/fleet/$repo"
+rc=0
+env FLEET_ROOT="$ws/fleet" REVIEW_OFFLINE_FACTS="$ws/facts.json" \
+    REVIEW_BUDGET_DIR="$ws/budget" XDG_CONFIG_HOME="$ws/config" \
+    XDG_STATE_HOME="$ws/state" PATH="/usr/local/bin:/usr/bin:/bin" \
+    sh "$ws/devtools/review-pr.sh" "$repo" "$pr" --dry-run \
+    --write-verdict "$ws/verdict.txt" --harness codex "$@" >&2 || rc=$?
+case "$rc" in 0|1) ;; *) exit "$rc" ;; esac
+cat "$ws/verdict.txt"
+"""
+
 GUEST_CLEANUP = r"""
 set -eu
 rm -rf "$HOME/work/$1" "$HOME/work/$1.bundle" "$HOME/work/$1.out.bundle"
@@ -549,6 +576,120 @@ class Broker:
             raise
         self.log(task_id, "done", pr=number, branch=branch)
         return task_id, number
+
+    def review(
+        self, vm: str, repo_name: str, pr: int, include_prose: bool = False
+    ) -> int:
+        """Review a OneDev pull request in the VM; publish the verdict on the host.
+
+        The model half runs in the guest (`review-pr.sh --dry-run
+        --write-verdict` over the offline forge); the host publishes it as
+        the VM's account with `review-pr.sh --publish-only`, which re-checks
+        head and fingerprint, the paid-round barrier and that the account
+        did not submit the pull request. A prose-only pull request needs no
+        model: the host publishes its scope attestation directly, unless
+        `include_prose` asks for a model review anyway. Returns review-pr.sh's
+        exit code.
+        """
+        entry = self.vms.get(vm)
+        if entry is None or "publish_review" not in entry.may:
+            raise BrokerError(EXIT_REFUSED, f"VM {vm} may not publish reviews")
+        if not REPO_RE.fullmatch(repo_name) or pr <= 0:
+            raise BrokerError(EXIT_REFUSED, "bad repository name or PR number")
+        repo = self.fleet_root / repo_name
+        if not (repo / ".git").exists():
+            raise BrokerError(EXIT_REFUSED, f"{repo_name} is not in the fleet")
+        task_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(self.now()))
+        task_id += "-" + secrets.token_hex(3)
+        env = {**os.environ, "REVIEW_ONEDEV_ENV": str(entry.onedev_env),
+               "FLEET_ROOT": str(self.fleet_root)}  # fmt: skip
+        facts_raw = _host(
+            [str(DEVTOOLS / "scripts/forge/onedev-review-facts.sh"), repo_name,
+             str(pr)], env, "read the pull request")  # fmt: skip
+        facts = json.loads(facts_raw)
+        self.log(task_id, "review-admitted", vm=vm, repo=repo_name, pr=pr,
+                 account=facts["login"], head=facts["head"])  # fmt: skip
+        review_pr = ["sh", str(DEVTOOLS / "review-pr.sh"), repo_name, str(pr)]
+        extra = ["--include-prose"] if include_prose else []
+        if not include_prose:
+            scope = _host([*review_pr, "--print-scope"], env, "classify the PR")
+            if scope.strip() == "prose":
+                # --publish-only with no verdict file: a prose-only head gets
+                # its scope attestation; if a push made it code meanwhile,
+                # review-pr.sh refuses (2) instead of calling the model here.
+                with tempfile.TemporaryDirectory(prefix="broker-") as tmp:
+                    done = subprocess.run(
+                        [*review_pr, "--publish-only", f"{tmp}/none",
+                         "--harness", "codex"],
+                        env=env, capture_output=True, text=True, check=False,
+                    )  # fmt: skip
+                sys.stderr.write(done.stderr)
+                sys.stdout.write(done.stdout)
+                self.log(task_id, "scope-attested", code=done.returncode)
+                return done.returncode
+        try:
+            verdict = self._model_half(vm, repo, task_id, facts, facts_raw, extra)
+        except BrokerError as err:
+            self.log(task_id, "refused", code=err.code, reason=str(err))
+            raise
+        with tempfile.TemporaryDirectory(prefix="broker-") as tmp:
+            path = Path(tmp) / "verdict.txt"
+            path.write_bytes(verdict)
+            done = subprocess.run(
+                [*review_pr, "--publish-only", str(path), "--harness", "codex",
+                 *extra],
+                env=env, capture_output=True, text=True, check=False,
+            )  # fmt: skip
+        sys.stderr.write(done.stderr)
+        sys.stdout.write(done.stdout)
+        self.log(task_id, "review-published", code=done.returncode)
+        return done.returncode
+
+    def _model_half(
+        self,
+        vm: str,
+        repo: Path,
+        task_id: str,
+        facts: dict[str, Any],
+        raw: str,
+        extra: list[str],
+    ) -> bytes:
+        """Run the model half in the guest; returns the verdict file."""
+        guest = self.guest_for(vm)
+        trusted = git(DEVTOOLS, "rev-parse", "HEAD").strip()
+        if git(DEVTOOLS, "status", "--porcelain", "--untracked-files=no").strip():
+            raise BrokerError(EXIT_REFUSED, "devtools has uncommitted changes")
+        base_sha = git(repo, "rev-parse", f"refs/remotes/origin/{facts['base']}")
+        refs = {
+            f"refs/heads/{facts['base']}": base_sha.strip(),
+            str(facts["head_ref"]): str(facts["head"]),
+        }
+        with tempfile.TemporaryDirectory(prefix="broker-") as tmp:
+            files = {
+                "devtools.bundle": _bundle_of(
+                    DEVTOOLS, {"refs/heads/master": trusted}, Path(tmp), "devtools"
+                ).read_bytes(),
+                "repo.bundle": _bundle_of(repo, refs, Path(tmp), "repo").read_bytes(),
+                "facts.json": raw.encode(),
+            }
+        try:
+            for name, data in files.items():
+                _check_guest(guest.run(GUEST_PUT, [task_id, name], data, 300),
+                             f"hand over {name}")  # fmt: skip
+            started = self.now()
+            done = guest.run(
+                GUEST_REVIEW,
+                [task_id, repo.name, str(facts["pr"]), str(facts["base"]), *extra],
+                None,
+                self.agent_timeout,
+            )
+            self.log(task_id, "model-half", code=done.returncode,
+                     seconds=round(self.now() - started))  # fmt: skip
+            _check_guest(done, "run the model half of the review")
+        finally:
+            if not self.keep_workspace:
+                guest.run(GUEST_CLEANUP, [task_id], None, 120)
+        return done.stdout
 
     def _admit(self, task: Task) -> tuple[VmEntry, Profile, Path]:
         """Every check that needs no VM and no forge write."""
@@ -684,18 +825,33 @@ class Broker:
 
 
 def _bundle_with_branch(repo: Path, sha: str, base: str, tmp: Path) -> Path:
-    """A bundle whose only ref is refs/heads/<base> at sha, in a scratch repo.
+    """A bundle whose only ref is refs/heads/<base> at sha."""
+    return _bundle_of(repo, {f"refs/heads/{base}": sha}, tmp, "base-only")
+
+
+def _bundle_of(repo: Path, refs: dict[str, str], tmp: Path, name: str) -> Path:
+    """A bundle of exactly these refs (ref -> sha), made in a scratch repo.
 
     The fleet clone's own refs (remotes, review refs) stay out of it.
     """
-    scratch = tmp / "scratch.git"
+    scratch = tmp / f"{name}.git"
     subprocess.run(
         ["git", "init", "-q", "--bare", str(scratch)], check=True, capture_output=True
     )
-    git(scratch, "fetch", "-q", "--no-tags", str(repo), f"{sha}:refs/heads/{base}")
-    bundle = tmp / "base-only.bundle"
-    git(scratch, "bundle", "create", "-q", str(bundle), f"refs/heads/{base}")
+    specs = [f"{sha}:{ref}" for ref, sha in refs.items()]
+    git(scratch, "fetch", "-q", "--no-tags", str(repo), *specs)
+    bundle = tmp / f"{name}.bundle"
+    git(scratch, "bundle", "create", "-q", str(bundle), *refs)
     return bundle
+
+
+def _host(command: list[str], env: dict[str, str], what: str) -> str:
+    """Run a host-side devtools script; its refusal becomes the broker's."""
+    done = subprocess.run(command, env=env, capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        code = EXIT_REFUSED if done.returncode == 2 else EXIT_FAILED
+        raise BrokerError(code, f"could not {what}: {done.stderr.strip()[-400:]}")
+    return done.stdout
 
 
 def _check_guest(done: subprocess.CompletedProcess[bytes], what: str) -> None:
@@ -743,6 +899,8 @@ def main(argv: list[str] | None = None) -> int:
             args.log.expanduser(),
             keep_workspace=args.keep_workspace,
         )
+        if args.command == "review":
+            return broker.review(args.vm, args.repo, args.pr, args.include_prose)
         task = Task(args.vm, args.repo, args.title, args.task_file.read_text())
         task_id, number = broker.run(task)
     except BrokerError as err:
@@ -765,6 +923,20 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     run.add_argument("--fleet-root", type=Path, default=DEFAULT_FLEET_ROOT)
     run.add_argument("--log", type=Path, default=DEFAULT_LOG)
     run.add_argument("--keep-workspace", action="store_true")
+    review = sub.add_parser(
+        "review", help="review a OneDev PR in a VM, publish from the host"
+    )
+    review.add_argument("--vm", required=True)
+    review.add_argument("--repo", required=True)
+    review.add_argument("--pr", type=int, required=True)
+    review.add_argument("--fleet-root", type=Path, default=DEFAULT_FLEET_ROOT)
+    review.add_argument("--log", type=Path, default=DEFAULT_LOG)
+    review.add_argument("--keep-workspace", action="store_true")
+    review.add_argument(
+        "--include-prose",
+        action="store_true",
+        help="model review even if every changed path is prose",
+    )
     return parser.parse_args(argv)
 
 

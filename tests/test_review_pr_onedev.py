@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import json
 import stat
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from tests.test_review_pr import LOCAL_SH_FP_STUB, Fleet, _git
+from tests.test_review_pr import LOCAL_SH_FP_STUB, SCRIPT, Fleet, _git
 
 SERVER = "http://onedev.test:6610"
 PROJECT = "team/demo"
@@ -598,3 +599,100 @@ def test_publish_only_is_not_combined_with_a_model_run(
 ) -> None:
     res = od.run("demo", "7", "--publish-only", "v", *other)
     assert res.returncode == 2
+
+
+# --- the offline forge: the model half of a review inside an agent VM -------
+
+
+def _facts(od: OneDevFleet, **changes: object) -> Path:
+    facts: dict[str, object] = {
+        "slug": PROJECT,
+        "pr": 7,
+        "base": "master",
+        "head": od.head_sha,
+        "head_ref": "refs/pulls/7/head",
+        "state": "OPEN",
+        "login": REVIEWER["name"],
+        "reviews": [],
+    }
+    facts.update(changes)
+    path = od.tmp / "facts.json"
+    path.write_text(json.dumps(facts))
+    return path
+
+
+def _offline_env(od: OneDevFleet, facts: Path) -> dict[str, str]:
+    """No OneDev profile and a curl that fails: nothing may reach a forge."""
+    env = od.env(REVIEW_OFFLINE_FACTS=str(facts))
+    env.pop("REVIEW_ONEDEV_ENV")
+    env["OD_STUB_STATE"] = str(od.tmp / "no-such-state.json")
+    return env
+
+
+def _run_env(
+    od: OneDevFleet, env: dict[str, str], *args: str
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["sh", str(SCRIPT), *args],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_offline_model_half_writes_a_verdict_without_any_forge(
+    od: OneDevFleet,
+) -> None:
+    od.write_kit(LOCAL_SH_FP_STUB)
+    verdict = od.tmp / "verdict.txt"
+    env = _offline_env(od, _facts(od)) | {"REVIEW_STUB_FP": "e" * 64}
+    res = _run_env(od, env, "demo", "7", "--dry-run", "--write-verdict", str(verdict))
+    assert res.returncode == 0, res.stderr
+    lines = verdict.read_text().splitlines()
+    assert lines[1:4] == [f"repo={PROJECT}", "pr=7", f"head={od.head_sha}"]
+    assert not od.curl_log.exists()
+
+
+def test_offline_verdict_is_published_by_the_host(od: OneDevFleet) -> None:
+    """The guest half and the host half agree on head and fingerprint."""
+    od.write_kit(LOCAL_SH_FP_STUB)
+    fp = {"REVIEW_STUB_FP": "e" * 64}
+    verdict = od.tmp / "verdict.txt"
+    env = _offline_env(od, _facts(od)) | fp
+    res = _run_env(od, env, "demo", "7", "--dry-run", "--write-verdict", str(verdict))
+    assert res.returncode == 0, res.stderr
+    (od.tmp / "review-budget" / "offline_team_demo-7.log").unlink(missing_ok=True)
+    res = od.run("demo", "7", "--publish-only", str(verdict), **fp)
+    assert res.returncode == 0, res.stderr
+    assert od.state()["reviews"][0]["status"] == "APPROVED"
+
+
+@pytest.mark.parametrize("args", [[], ["--dry-run"], ["--publish-only", "v"]])
+def test_offline_forge_never_publishes(od: OneDevFleet, args: list[str]) -> None:
+    res = _run_env(od, _offline_env(od, _facts(od)), "demo", "7", *args)
+    assert res.returncode == 2
+    assert "only for --dry-run --write-verdict" in res.stderr
+
+
+def test_offline_facts_of_another_pr_are_refused(od: OneDevFleet) -> None:
+    env = _offline_env(od, _facts(od, pr=8))
+    res = _run_env(od, env, "demo", "7", "--dry-run", "--write-verdict", "v")
+    assert res.returncode == 2
+    assert "for pull request 8" in res.stderr
+
+
+def test_offline_past_approve_still_stops_the_round(od: OneDevFleet) -> None:
+    """The broker hands over past verdicts; the stop rule reads them."""
+    marker = f"<!-- codex-terminal-review head={'c' * 40} fp={'a' * 64} -->"
+    past = [
+        {
+            "user": {"login": REVIEWER["name"]},
+            "state": "APPROVED",
+            "body": f"body\n{marker}",
+            "commit_id": "c" * 40,
+        }
+    ]
+    env = _offline_env(od, _facts(od, reviews=past))
+    res = _run_env(od, env, "demo", "7", "--dry-run", "--write-verdict", "v")
+    assert res.returncode == 6, res.stderr

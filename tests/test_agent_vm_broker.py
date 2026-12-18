@@ -380,3 +380,18 @@ def test_capped_run_kills_the_children_that_hold_the_pipes() -> None:
         b.run_capped(["sh", "-c", "(yes; sleep 60) & wait"], b"", 20, 1000)
     with pytest.raises(b.BrokerError, match="timed out"):
         b.run_capped(["sh", "-c", "(sleep 60) & wait"], b"", 1, 1000)
+
+
+def test_review_needs_publish_review_in_the_map(world: World) -> None:
+    broker, guest = world.broker()
+    with pytest.raises(b.BrokerError, match="may not publish reviews") as err:
+        broker.review("claude-agent", "demo", 5)
+    assert err.value.code == b.EXIT_REFUSED
+    assert guest.calls == []
+
+
+def test_guest_put_takes_only_known_file_names(tmp_path: Path) -> None:
+    guest = LocalGuest(tmp_path, "commit")
+    assert guest.run(b.GUEST_PUT, ["t1", "../../.bashrc"], b"x", 10).returncode == 9
+    assert guest.run(b.GUEST_PUT, ["t1", "facts.json"], b"{}", 10).returncode == 0
+    assert (tmp_path / "work/t1/facts.json").read_text() == "{}"
