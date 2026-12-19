@@ -131,6 +131,7 @@ def test_without_merge_grant_guard_runs_dry_and_owner_takes_over(
     ("row", "reason"),
     [
         (_row(creator="grok@example.com"), "creator"),
+        ({**_row(), "creator": {"name": OWNER, "id": "p9"}}, "creator"),
         (_row(title="docs: no marker"), "marker"),
         (_row(title="[onedev://other] x"), "not in bell.toml"),
         (_row(title="[onedev://kit] $(rm -rf ~)\nmore"), "marker"),
@@ -182,6 +183,15 @@ def test_requeued_card_gets_a_new_attempt(tmp_path: Path) -> None:
     _bell(tmp_path, tracker, run, merge=True).tick()
     card = _state(tmp_path)["DFY-7"]
     assert card["attempt"] == 2 and card["state"] == "merged"
+
+
+def test_task_text_is_fixed_at_claim(tmp_path: Path) -> None:
+    tracker = FakeTracker([_row()], text="original")
+    run = FakeRun(tmp_path / "log.jsonl", author=3)
+    bell = _bell(tmp_path, tracker, run)
+    card = bell._claim({}, [])
+    tracker.text = "edited after claim"
+    assert card is not None and card.task == "original"
 
 
 def test_empty_description_fails_without_vm(tmp_path: Path) -> None:

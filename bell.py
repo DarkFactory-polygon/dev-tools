@@ -15,7 +15,8 @@ Each step is one call of an existing entry point, run on the host:
   and the card goes to the owner.
 
 A card is queued when it is in project `project`, status `Todo`, carries
-label `label`, was created by one of `creators` (email or display name) and its title holds
+label `label`, was created by one of `creators` (email or Person id, never a
+display name) and its title holds
 `[onedev://<repo>]` with `<repo>` in `repos` (all in `bell.toml`). The
 description is the task text; it reaches only the author VM, never a host
 shell. The tracker is read and written through its MCP launcher
@@ -96,6 +97,7 @@ class Card:
     head: str = ""
     authored_at: float = 0.0
     note: str = ""
+    task: str = ""
 
 
 class Tracker(Protocol):
@@ -173,7 +175,10 @@ class Bell:
             if self.dry_run:
                 report.append(f"would take {ident} → {repo} (attempt {attempt})")
                 return None
-            card = Card(ident, repo, title, attempt=attempt)
+            # The task text is fixed at claim time: an edit after the card left
+            # Todo (by anyone, not only an allowed creator) changes nothing.
+            text = self.tracker.description(self.cfg, ident)
+            card = Card(ident, repo, title, attempt=attempt, task=text)
             cards[ident] = card
             self._save(cards)
             self.tracker.update(
@@ -188,8 +193,9 @@ class Bell:
         """The queue contract (§3): creator, marker, repository."""
         ident = row.get("identifier", "?")
         person = row.get("creator") or {}
-        creator = str(person.get("email") or person.get("name") or "")
-        if not creator or {person.get("email"), person.get("name")}.isdisjoint(
+        creator = str(person.get("email") or person.get("id") or "")
+        # Email or stable Person id only: a display name is self-chosen.
+        if not creator or {person.get("email"), person.get("id")}.isdisjoint(
             self.cfg.creators
         ):
             report.append(f"skip {ident}: creator {creator or '?'} not allowed")
@@ -215,7 +221,7 @@ class Bell:
             self._merge(card)
 
     def _author(self, card: Card) -> None:
-        text = self.tracker.description(self.cfg, card.ident)
+        text = card.task
         if not text.strip() or len(text.encode()) > MAX_DESCRIPTION:
             return self._fail(card, "description is empty or over 64 KiB")
         self._vm(self.cfg.author_vm)
