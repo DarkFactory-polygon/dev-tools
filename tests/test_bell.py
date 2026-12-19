@@ -1,0 +1,200 @@
+"""bell: one card walks author → review → merge, every outcome on the card."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+import bell as bl
+from agent_vm_broker import VmEntry
+
+HEAD = "b" * 40
+OWNER = "owner@example.com"
+
+
+def _cfg() -> bl.Config:
+    return bl.Config("DFY", "bell", frozenset({OWNER}), frozenset({"kit"}),
+                     "claude-agent", "codex-agent")  # fmt: skip
+
+
+def _map(merge: bool) -> dict[str, VmEntry]:
+    may = {"push", "open_pr", *({"merge"} if merge else set())}
+    return {
+        "claude-agent": VmEntry("claude-agent", Path("/x/claude.env"), frozenset(may)),
+        "codex-agent": VmEntry(
+            "codex-agent", Path("/x/codex.env"), frozenset({"publish_review"})
+        ),
+    }
+
+
+def _row(ident: str = "DFY-7", title: str = "[onedev://kit] docs: tweak",
+         creator: str = OWNER) -> dict[str, Any]:  # fmt: skip
+    return {"identifier": ident, "title": title, "creator": {"email": creator}}
+
+
+class FakeTracker:
+    def __init__(self, rows: list[dict[str, Any]], text: str = "Do it.") -> None:
+        self.rows, self.text = rows, text
+        self.events: list[tuple[str, str | None, str]] = []
+
+    def queued(self, cfg: bl.Config) -> list[dict[str, Any]]:
+        return self.rows
+
+    def description(self, cfg: bl.Config, ident: str) -> str:
+        return self.text
+
+    def update(self, cfg: bl.Config, ident: str, status: str | None, text: str) -> None:
+        self.events.append((ident, status, text))
+
+    def label(self, cfg: bl.Config, ident: str, label: str) -> None:
+        self.events.append((ident, f"label:{label}", ""))
+
+
+class FakeVms:
+    def __init__(self) -> None:
+        self.started: list[str] = []
+        self.stopped: list[str] = []
+
+    def ensure(self, vm: str) -> bool:
+        self.started.append(vm)
+        return True
+
+    def stop(self, vm: str) -> None:
+        self.stopped.append(vm)
+
+
+class FakeRun:
+    """Answers broker run-task, broker review and the guard with set codes."""
+
+    def __init__(self, log: Path, author: int = 0, review: int = 0,
+                 merge: int = 0) -> None:  # fmt: skip
+        self.log, self.codes = log, {"run-task": author, "review": review,
+                                     "merge": merge}  # fmt: skip
+        self.calls: list[tuple[list[str], dict[str, str] | None]] = []
+
+    def __call__(
+        self, argv: list[str], env: dict[str, str] | None, timeout: int
+    ) -> tuple[int, str]:
+        self.calls.append((argv, env))
+        if "run-task" in argv:
+            code = self.codes["run-task"]
+            return (
+                code,
+                "task t1: pull request #12 opened on kit\n" if code == 0 else "",
+            )
+        if "review" in argv:
+            rec = {"step": "review-admitted", "repo": "kit", "pr": 12, "head": HEAD}
+            self.log.write_text(json.dumps(rec) + "\n")
+            return self.codes["review"], ""
+        return self.codes["merge"], ""
+
+
+def _bell(tmp_path: Path, tracker: FakeTracker, run: FakeRun, merge: bool = False,
+          dry_run: bool = False) -> bl.Bell:  # fmt: skip
+    return bl.Bell(_cfg(), _map(merge), tracker, FakeVms(), run,
+                   tmp_path / "state.json", tmp_path / "fleet", run.log,
+                   dry_run=dry_run, now=lambda: 1000.0)  # fmt: skip
+
+
+def _state(tmp_path: Path) -> dict[str, Any]:
+    return json.loads((tmp_path / "state.json").read_text())
+
+
+def test_full_chain_merges_when_map_grants_merge(tmp_path: Path) -> None:
+    tracker, run = FakeTracker([_row()]), FakeRun(tmp_path / "log.jsonl")
+    bell = _bell(tmp_path, tracker, run, merge=True)
+    bell.tick()
+    card = _state(tmp_path)["DFY-7"]
+    assert card["state"] == "merged" and card["pr"] == 12 and card["head"] == HEAD
+    statuses = [s for _, s, _ in tracker.events if s]
+    assert statuses == ["In Progress", "Done"]
+    merge_argv, env = run.calls[-1]
+    assert "--dry-run" not in merge_argv and merge_argv[-2:] == ["--expect-head", HEAD]
+    assert env is not None and env["MERGE_ONEDEV_ENV"] == "/x/claude.env"
+    assert sorted(bell.vms.stopped) == ["claude-agent", "codex-agent"]  # type: ignore[attr-defined]
+
+
+def test_without_merge_grant_guard_runs_dry_and_owner_takes_over(
+    tmp_path: Path,
+) -> None:
+    tracker, run = FakeTracker([_row()]), FakeRun(tmp_path / "log.jsonl")
+    _bell(tmp_path, tracker, run).tick()
+    assert _state(tmp_path)["DFY-7"]["state"] == "owner"
+    assert "--dry-run" in run.calls[-1][0]
+    assert ("DFY-7", "label:owner", "") in tracker.events
+
+
+@pytest.mark.parametrize(
+    ("row", "reason"),
+    [
+        (_row(creator="grok@example.com"), "creator"),
+        (_row(title="docs: no marker"), "marker"),
+        (_row(title="[onedev://other] x"), "not in bell.toml"),
+        (_row(title="[onedev://kit] $(rm -rf ~)\nmore"), "marker"),
+    ],
+)
+def test_queue_contract_skips(tmp_path: Path, row: dict[str, Any], reason: str) -> None:
+    tracker, run = FakeTracker([row]), FakeRun(tmp_path / "log.jsonl")
+    report = _bell(tmp_path, tracker, run).tick()
+    assert any(reason in line for line in report)
+    assert run.calls == [] and tracker.events == []
+
+
+def test_dry_run_only_reports(tmp_path: Path) -> None:
+    tracker, run = FakeTracker([_row()]), FakeRun(tmp_path / "log.jsonl")
+    report = _bell(tmp_path, tracker, run, dry_run=True).tick()
+    assert report == ["would take DFY-7 → kit (attempt 1)"]
+    assert run.calls == [] and tracker.events == []
+
+
+def test_author_nothing_pushable_fails_to_backlog(tmp_path: Path) -> None:
+    tracker, run = FakeTracker([_row()]), FakeRun(tmp_path / "log.jsonl", author=3)
+    _bell(tmp_path, tracker, run).tick()
+    assert _state(tmp_path)["DFY-7"]["state"] == "failed"
+    assert tracker.events[-1][1] == "Backlog"
+
+
+def test_changes_requested_goes_to_owner(tmp_path: Path) -> None:
+    tracker, run = FakeTracker([_row()]), FakeRun(tmp_path / "log.jsonl", review=1)
+    _bell(tmp_path, tracker, run).tick()
+    assert _state(tmp_path)["DFY-7"]["state"] == "owner"
+    assert not any("onedev-merge.sh" in " ".join(a) for a, _ in run.calls)
+
+
+def test_guard_pending_build_waits_then_resumes(tmp_path: Path) -> None:
+    tracker = FakeTracker([_row()])
+    run = FakeRun(tmp_path / "log.jsonl", merge=2)
+    _bell(tmp_path, tracker, run, merge=True).tick()
+    assert _state(tmp_path)["DFY-7"]["state"] == "reviewed"
+    run.codes["merge"] = 0
+    tracker.rows = []  # card is In Progress now, no longer queued
+    _bell(tmp_path, tracker, run, merge=True).tick()
+    assert _state(tmp_path)["DFY-7"]["state"] == "merged"
+
+
+def test_requeued_card_gets_a_new_attempt(tmp_path: Path) -> None:
+    tracker, run = FakeTracker([_row()]), FakeRun(tmp_path / "log.jsonl", author=3)
+    _bell(tmp_path, tracker, run).tick()
+    run.codes["run-task"] = 0
+    _bell(tmp_path, tracker, run, merge=True).tick()
+    card = _state(tmp_path)["DFY-7"]
+    assert card["attempt"] == 2 and card["state"] == "merged"
+
+
+def test_empty_description_fails_without_vm(tmp_path: Path) -> None:
+    tracker = FakeTracker([_row()], text="  ")
+    run = FakeRun(tmp_path / "log.jsonl")
+    bell = _bell(tmp_path, tracker, run)
+    bell.tick()
+    assert _state(tmp_path)["DFY-7"]["state"] == "failed"
+    assert run.calls == [] and bell.vms.started == []  # type: ignore[attr-defined]
+
+
+def test_config_needs_exact_keys(tmp_path: Path) -> None:
+    path = tmp_path / "bell.toml"
+    path.write_text('project = "DFY"\n')
+    with pytest.raises(bl.BellError):
+        bl.load_config(path)
