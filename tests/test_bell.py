@@ -253,7 +253,9 @@ def test_checkout_must_be_clean_master(tmp_path: Path) -> None:
 def test_changes_requested_get_one_fix_round_then_merge(tmp_path: Path) -> None:
     tracker, run = FakeTracker([_row()]), FakeRun(tmp_path / "log.jsonl")
     run.reviews = [1, 0]
-    _bell(tmp_path, tracker, run, merge=True).tick()
+    bell = _bell(tmp_path, tracker, run, merge=True)
+    bell.cfg = bl.Config(**{**vars(bell.cfg), "merge_after_fix": True})
+    bell.tick()
     card = _state(tmp_path)["DFY-7"]
     assert card["state"] == "merged" and card["rework"] == 1
     rework = [a for a, _ in run.calls if "--rework-pr" in a]
@@ -276,3 +278,11 @@ def test_fix_round_without_commits_goes_to_owner(tmp_path: Path) -> None:
     run.reviews, run.codes["rework"] = [1], 3
     _bell(tmp_path, tracker, run, merge=True).tick()
     assert _state(tmp_path)["DFY-7"]["state"] == "owner"
+
+
+def test_after_a_fix_round_the_owner_merges_by_default(tmp_path: Path) -> None:
+    tracker, run = FakeTracker([_row()]), FakeRun(tmp_path / "log.jsonl")
+    run.reviews = [1, 0]
+    _bell(tmp_path, tracker, run, merge=True).tick()
+    assert _state(tmp_path)["DFY-7"]["state"] == "owner"
+    assert "--dry-run" in run.calls[-1][0]

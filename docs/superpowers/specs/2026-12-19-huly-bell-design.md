@@ -189,9 +189,16 @@ that and no more:
    them as a plain, fast-forward push to the same branch. No new pull
    request. No new commit: card to the owner.
 3. Targeted re-review: `review ... --targeted`, model half in the review VM
-   over the commits after the last verdict. Exit 0: merge step as before.
-   Exit 1 again, or 6 (budget, stop rule): owner.
+   over the commits after the last verdict. Exit 1 again, or 6 (budget, stop
+   rule): owner. Exit 0: the guard runs, but **with `--dry-run`, and the
+   owner merges**, unless `bell.toml` sets `merge_after_fix = true`. The
+   targeted review sees only the fix commits; an author that declined a
+   finding with an empty-looking fix could otherwise pass on a review that
+   never looked at the unresolved code again.
 
 The verdict reaches only the author VM, which is already treated as hostile;
-it never reaches a host shell. The guard still checks that the approval is a
+it never reaches a host shell. It is model text derived from the author's own
+diff, so it can steer the author (prompt injection within the same trust
+zone); it grants no capability the author VM does not already have, and the
+re-review and the guard still stand between it and master. The guard still checks that the approval is a
 verdict on the current head.
