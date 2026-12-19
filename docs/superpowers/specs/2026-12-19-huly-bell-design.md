@@ -47,7 +47,7 @@ filters]**:
 | Project | `DFY` |
 | Status | `Todo` |
 | Label | `bell` |
-| Creator | one of `bell.toml` `creators` (default: the owner) |
+| Creator | email or Person id in `bell.toml` `creators` (default: the owner); never a display name, which any member can set |
 | Title | contains `[onedev://<repo>]`, `<repo>` in `bell.toml` `repos` |
 
 The title marker is parsed with one strict pattern
@@ -59,7 +59,10 @@ chars, description 64 KiB, the broker's own limits).
 
 The creator check matters because every agent account (Codex, Grok, Agent
 Claude) is a DFY member: without it any of them could queue work for the
-author VM. The bell's own tracker account (the huly-mcp bot) is not a
+author VM. The description is read once, when the bell claims the card, and
+kept in the state file: an edit after the claim changes nothing. Residual
+risk: a member who may edit cards can change the description of a queued
+card before the claim; Huly does not say who last edited it. The bell's own tracker account (the huly-mcp bot) is not a
 default creator.
 
 One card at a time per tick, oldest first. Cards in `Backlog` are never
