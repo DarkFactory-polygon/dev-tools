@@ -74,12 +74,18 @@ class FakeRun:
         self.log, self.codes = log, {"run-task": author, "review": review,
                                      "merge": merge}  # fmt: skip
         self.calls: list[tuple[list[str], dict[str, str] | None]] = []
+        self.reviews: list[int] = []
+        self.tasks: list[str] = []
+        self.codes["rework"] = 0
 
     def __call__(
         self, argv: list[str], env: dict[str, str] | None, timeout: int
     ) -> tuple[int, str]:
         self.calls.append((argv, env))
         if "run-task" in argv:
+            self.tasks.append(Path(argv[argv.index("--task-file") + 1]).read_text())
+            if "--rework-pr" in argv:
+                return self.codes["rework"], ""
             code = self.codes["run-task"]
             return (
                 code,
@@ -88,7 +94,11 @@ class FakeRun:
         if "review" in argv:
             rec = {"step": "review-admitted", "repo": "kit", "pr": 12, "head": HEAD}
             self.log.write_text(json.dumps(rec) + "\n")
-            return self.codes["review"], ""
+            code = self.reviews.pop(0) if self.reviews else self.codes["review"]
+            if code == 1:
+                out = Path(argv[argv.index("--verdict-out") + 1])
+                out.write_text("blocker: the line is wrong")
+            return code, ""
         return self.codes["merge"], ""
 
 
@@ -238,3 +248,41 @@ def test_checkout_must_be_clean_master(tmp_path: Path) -> None:
     assert "not on origin/master" in bl.checkout_problem(tmp_path)
     _git(tmp_path, "checkout", "-q", "-b", "feat/x")
     assert "not master" in bl.checkout_problem(tmp_path)
+
+
+def test_changes_requested_get_one_fix_round_then_merge(tmp_path: Path) -> None:
+    tracker, run = FakeTracker([_row()]), FakeRun(tmp_path / "log.jsonl")
+    run.reviews = [1, 0]
+    bell = _bell(tmp_path, tracker, run, merge=True)
+    bell.cfg = bl.Config(**{**vars(bell.cfg), "merge_after_fix": True})
+    bell.tick()
+    card = _state(tmp_path)["DFY-7"]
+    assert card["state"] == "merged" and card["rework"] == 1
+    rework = [a for a, _ in run.calls if "--rework-pr" in a]
+    assert len(rework) == 1 and rework[0][-1] == "12"
+    assert "blocker: the line is wrong" in run.tasks[1] and "Do it." in run.tasks[1]
+    reviews = [a for a, _ in run.calls if "review" in a]
+    assert "--targeted" not in reviews[0] and "--targeted" in reviews[1]
+
+
+def test_second_request_for_changes_goes_to_owner(tmp_path: Path) -> None:
+    tracker, run = FakeTracker([_row()]), FakeRun(tmp_path / "log.jsonl")
+    run.reviews = [1, 1]
+    _bell(tmp_path, tracker, run, merge=True).tick()
+    card = _state(tmp_path)["DFY-7"]
+    assert card["state"] == "owner" and card["rework"] == 1
+
+
+def test_fix_round_without_commits_goes_to_owner(tmp_path: Path) -> None:
+    tracker, run = FakeTracker([_row()]), FakeRun(tmp_path / "log.jsonl")
+    run.reviews, run.codes["rework"] = [1], 3
+    _bell(tmp_path, tracker, run, merge=True).tick()
+    assert _state(tmp_path)["DFY-7"]["state"] == "owner"
+
+
+def test_after_a_fix_round_the_owner_merges_by_default(tmp_path: Path) -> None:
+    tracker, run = FakeTracker([_row()]), FakeRun(tmp_path / "log.jsonl")
+    run.reviews = [1, 0]
+    _bell(tmp_path, tracker, run, merge=True).tick()
+    assert _state(tmp_path)["DFY-7"]["state"] == "owner"
+    assert "--dry-run" in run.calls[-1][0]
