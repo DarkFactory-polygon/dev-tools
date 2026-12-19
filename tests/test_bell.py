@@ -216,13 +216,25 @@ def _git(repo: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
 
 
+def test_checkout_outside_git_is_a_problem(tmp_path: Path) -> None:
+    assert "not master" in bl.checkout_problem(tmp_path)
+
+
 def test_checkout_must_be_clean_master(tmp_path: Path) -> None:
     _git(tmp_path, "init", "-q", "-b", "master")
     (tmp_path / "f").write_text("a")
     _git(tmp_path, "add", "f")
     _git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x")
+    _git(tmp_path, "update-ref", "refs/remotes/origin/master", "HEAD")
     assert bl.checkout_problem(tmp_path) == ""
+    (tmp_path / "notes.txt").write_text("untracked prose is fine")
+    assert bl.checkout_problem(tmp_path) == ""
+    (tmp_path / "doorbell.py").write_text("stray code")
+    assert "doorbell.py" in bl.checkout_problem(tmp_path)
+    (tmp_path / "doorbell.py").unlink()
     (tmp_path / "f").write_text("b")
-    assert bl.checkout_problem(tmp_path) == "has uncommitted changes"
+    assert "(f)" in bl.checkout_problem(tmp_path)
+    _git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "y")
+    assert "not on origin/master" in bl.checkout_problem(tmp_path)
     _git(tmp_path, "checkout", "-q", "-b", "feat/x")
     assert "not master" in bl.checkout_problem(tmp_path)

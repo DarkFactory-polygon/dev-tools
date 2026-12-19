@@ -30,7 +30,9 @@ sh deploy/bell/install.sh --remove   # stops and removes it
 - Log: `~/.local/state/darkfactory/bell/bell.log`; state: `state.json` next to it.
 - Pause: `touch ~/.config/darkfactory/bell/STOP`; resume: remove the file.
 - The timer runs the devtools checkout the plist points at. A tick does nothing
-  unless that checkout is on `master` with no uncommitted tracked changes, so
-  work on a branch there pauses the bell instead of running unreviewed code.
+  unless that checkout is on `master`, has no commit missing from `origin/master`,
+  no uncommitted change and no untracked code file (`.py`, `.sh`, `.js`, ...); a
+  branch or an edit there pauses the bell instead of running unreviewed code.
+  Any git failure also pauses it.
 - A tick holds a lock; a long author step (up to 30 min) is not doubled.
 - Run once by hand: `launchctl kickstart gui/$(id -u)/com.darkfactory.bell`.
