@@ -1,0 +1,5 @@
+# DarkFactory agent VMs (installed by scripts/agentvm/install-host-filter.sh).
+# The owner drives the VMs as _agentvm, whose sockets the pf anchor filters, and may read
+# the filter's state; nothing else.
+@OWNER@ ALL=(_agentvm) NOPASSWD: /opt/homebrew/bin/limactl
+@OWNER@ ALL=(root) NOPASSWD: /usr/local/libexec/darkfactory/agentvm-pf-status

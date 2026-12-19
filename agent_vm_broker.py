@@ -85,6 +85,10 @@ REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 BRANCH_RE = re.compile(r"agent/[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}")
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 MERGE_STRATEGY = "SQUASH_SOURCE_BRANCH_COMMITS"
+# The VMs run as the macOS user _agentvm, whose sockets the host pf anchor keeps off the
+# LAN (scripts/agentvm/, runbook docs/runbooks/agent-vm-host-filter.md).
+LIMACTL = ("sudo", "-n", "-u", "_agentvm", "-H", "/opt/homebrew/bin/limactl")
+HOST_FILTER_STATUS = ("sudo", "-n", "/usr/local/libexec/darkfactory/agentvm-pf-status")
 GUEST_TOOLS = ",".join(
     [
         "Read",
@@ -295,7 +299,7 @@ class LimaGuest:
     ) -> subprocess.CompletedProcess[bytes]:
         """Run `sh -c script` in the guest with positional arguments."""
         command = [
-            "limactl", "shell", "--workdir", "/", self.vm,
+            *LIMACTL, "shell", "--workdir", "/", self.vm,
             "sudo", "-u", "agent", "-H", "sh", "-c", script, "broker", *args,
         ]  # fmt: skip
         return run_capped(command, stdin or b"", timeout, MAX_BUNDLE_BYTES)
@@ -374,11 +378,17 @@ def run_capped(
 def vm_running(vm: str) -> bool:
     """Whether Lima reports the VM as running."""
     out = subprocess.run(
-        ["limactl", "list", "--json", vm], capture_output=True, text=True, check=False
+        [*LIMACTL, "list", "--json", vm], capture_output=True, text=True, check=False
     )
     if out.returncode != 0 or not out.stdout.strip():
         return False
     return json.loads(out.stdout.splitlines()[0]).get("status") == "Running"
+
+
+def host_filter_active() -> bool:
+    """Whether the host pf anchor that keeps the VMs off the LAN is loaded."""
+    out = subprocess.run(list(HOST_FILTER_STATUS), capture_output=True, check=False)
+    return out.returncode == 0
 
 
 GUEST_PREPARE = r"""
@@ -891,6 +901,8 @@ def main(argv: list[str] | None = None) -> int:
                 profile = read_profile(entry.onedev_env)
                 print(f"{entry.name}: {profile.login} may {sorted(entry.may)}")
             return EXIT_OK
+        if not host_filter_active():
+            raise BrokerError(EXIT_REFUSED, "host network filter is not active")
         if not vm_running(args.vm):
             raise BrokerError(EXIT_REFUSED, f"VM {args.vm} is not running")
         broker = Broker(
