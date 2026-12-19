@@ -461,6 +461,39 @@ def run_logged(
     return done.returncode, done.stdout
 
 
+CODE_SUFFIXES = (".py", ".pth", ".sh", ".js", ".cjs")
+
+
+def checkout_problem(repo: Path) -> str:
+    """Why the checkout running the bell is not the reviewed master, or ''.
+
+    The bell carries merge authority, and the timer runs whatever is checked
+    out here; a feature branch, a local commit or edit, or a stray script
+    would run unreviewed code. A guard against mistakes, not against someone
+    who can write this checkout (they could edit this file too). Any git
+    failure counts as a problem.
+    """
+
+    def git(*args: str) -> str | None:
+        done = subprocess.run(["git", "-C", str(repo), *args],
+                              capture_output=True, text=True, check=False)  # fmt: skip
+        return done.stdout if done.returncode == 0 else None
+
+    branch = git("symbolic-ref", "--short", "-q", "HEAD")
+    if branch is None or branch.strip() != "master":
+        return f"is on {(branch or '').strip() or 'a detached HEAD'}, not master"
+    if git("merge-base", "--is-ancestor", "HEAD", "origin/master") is None:
+        return "has commits that are not on origin/master"
+    status = git("status", "--porcelain", "--untracked-files=all")
+    if status is None:
+        return "cannot be checked (git status failed)"
+    for line in status.splitlines():
+        path = line[3:]
+        if not line.startswith("??") or path.endswith(CODE_SUFFIXES):
+            return f"has uncommitted changes ({path})"
+    return ""
+
+
 def load_config(path: Path) -> Config:
     """Read and validate `bell.toml`."""
     try:
@@ -485,6 +518,10 @@ def main(argv: list[str] | None = None) -> int:
     state_dir = args.state.expanduser()
     if (args.config_dir.expanduser() / "STOP").exists():
         print("bell: stop file exists, nothing done")
+        return 0
+    untrusted = checkout_problem(HERE)
+    if untrusted and not args.dry_run:
+        print(f"bell: devtools checkout {untrusted}, nothing done")
         return 0
     try:
         cfg = load_config(args.config_dir.expanduser() / "bell.toml")
