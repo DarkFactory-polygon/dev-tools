@@ -61,6 +61,7 @@ ACTIVE = ("claimed", "authored", "reviewed", "rework")
 # One fix round: the review budget is 1 full review + 1 targeted recheck.
 MAX_REWORK = 1
 MAX_FEEDBACK = 24 * 1024
+START_TIMEOUT = 180  # a healthy boot takes seconds; a hung one is retried once
 RETRY_WINDOW_S = 3 * 3600
 STEP_TIMEOUT_S = 45 * 60
 MAX_DESCRIPTION = 64 * 1024
@@ -483,27 +484,36 @@ class LimaVms:
         """Start `vm` if needed; True when this call started it."""
         if vm_running(vm):
             return False
-        for attempt in range(2):
+        for _ in range(2):
+            if self._start(vm) and vm_running(vm):
+                return True
+            self.stop(vm, force=True)
+        raise BellError(f"VM {vm} did not start")
+
+    def _start(self, vm: str) -> bool:
+        """One `limactl start`; a hung boot counts as a failed attempt."""
+        try:
             done = subprocess.run(
                 [*LIMACTL, "start", "--tty=false", vm],
                 capture_output=True,
                 check=False,
-                timeout=600,
+                timeout=START_TIMEOUT,
             )
-            if done.returncode == 0 and vm_running(vm):
-                return True
-            if attempt == 0:
-                self.stop(vm, force=True)
-        raise BellError(f"VM {vm} did not start")
+        except subprocess.TimeoutExpired:
+            return False
+        return done.returncode == 0
 
     def stop(self, vm: str, force: bool = False) -> None:
         """Stop `vm`; errors are ignored (the next start retries)."""
-        subprocess.run(
-            [*LIMACTL, "stop", *(["-f"] if force else []), vm],
-            capture_output=True,
-            check=False,
-            timeout=300,
-        )
+        try:
+            subprocess.run(
+                [*LIMACTL, "stop", *(["-f"] if force else []), vm],
+                capture_output=True,
+                check=False,
+                timeout=300,
+            )
+        except subprocess.TimeoutExpired:
+            pass
 
 
 def run_logged(
@@ -612,7 +622,8 @@ def main(argv: list[str] | None = None) -> int:
         try:
             report = bell.tick()
         except (BellError, DoorbellError) as err:
-            print(f"bell: error: {err}", file=sys.stderr)
+            stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            print(f"{stamp} bell: error: {err}", file=sys.stderr)
             return 1
     stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     for line in report:
