@@ -1,0 +1,168 @@
+# Huly bell: from a tracker card to a merged OneDev pull request
+
+Date: 2026-12-19. Status: draft for the owner's review.
+Builds on the VM broker (`2026-12-18-agent-vm-forge-broker-design.md`,
+`agent_vm_broker.py`), the host network filter (dev-tools #68) and the
+OneDev merge guard (`2026-12-15-onedev-merge-guard-design.md`).
+
+Markers: **[measured]** seen in a run; **[source]** read in this repository,
+not run; **[unverified]** neither.
+
+## 1. Problem
+
+Every piece of the chain exists and was run by hand on 2026-12-18
+**[measured]**: `agent_vm_broker.py run-task` (author in `claude-agent`, PR
+as `claudebot`), `agent_vm_broker.py review` (model half in `codex-agent`,
+host publishes with `review-pr.sh --publish-only`), `onedev-merge.sh` (the
+guard). A person still has to start each step, copy the PR number from one
+to the next and tell the tracker what happened. `doorbell.py` rings for
+reviews and for `todo_worker.py`, but it knows nothing of the VMs, OneDev
+authoring or the merge.
+
+## 2. Goal and non-goals
+
+Goal: a host daemon, the **bell**, that takes a card from the Huly project
+DFY and walks it through the chain, one step per tick, writing every
+outcome back to the card:
+
+    card queued → author (claude-agent) → review (codex-agent) → merge guard
+                                                              ↘ owner
+
+Non-goals:
+
+- No new forge, review or merge logic. Each step is one call of an existing
+  entry point; the bell only sequences them and reports.
+- No fix loop. A "request changes" verdict hands the card to the owner;
+  feeding the verdict back to the author VM is a later step (§10).
+- No GitHub. Release to GitHub stays a human act (LAN-first workflow).
+- Not a replacement for `doorbell.py`; the two may merge later.
+
+## 3. The queue contract
+
+A card is **queued** when all of these hold **[source: huly-mcp list_issues
+filters]**:
+
+| Field | Value |
+|---|---|
+| Project | `DFY` |
+| Status | `Todo` |
+| Label | `bell` |
+| Creator | one of `bell.toml` `creators` (default: the owner) |
+| Title | contains `[onedev://<repo>]`, `<repo>` in `bell.toml` `repos` |
+
+The title marker is parsed with one strict pattern
+(`\[onedev://([A-Za-z0-9][A-Za-z0-9._-]{0,99})\]`), like doorbell's
+`[todo://…]`. The **description** is the task text handed to the author VM.
+It is untrusted, as is everything from the tracker; it reaches only the
+guest, never a host shell. Title and description are capped (title 200
+chars, description 64 KiB, the broker's own limits).
+
+The creator check matters because every agent account (Codex, Grok, Agent
+Claude) is a DFY member: without it any of them could queue work for the
+author VM. The bell's own tracker account (the huly-mcp bot) is not a
+default creator.
+
+One card at a time per tick, oldest first. Cards in `Backlog` are never
+touched, so DFY-1..33 and the TODO mirror are out of scope by construction.
+
+## 4. States
+
+The bell keeps per-card state in
+`~/.local/state/darkfactory/bell/state.json` and mirrors every transition as
+a card comment. The tracker status follows the coarse state.
+
+| State | Entered when | Card status | Next tick does |
+|---|---|---|---|
+| `claimed` | queued card picked | In Progress | author step |
+| `authored` | `run-task` exit 0, PR #N opened | In Progress | review step |
+| `reviewed` | review exit 0 (approve published) | In Progress | merge step |
+| `merged` | `onedev-merge.sh` exit 0 | Done | — |
+| `owner` | guard exit 3, review exit 1 or 6 | In Progress, label `owner` | — (owner acts) |
+| `failed` | any other exit, or a step past its deadline | Backlog | — (owner re-queues) |
+
+Retries: merge exit 2 ("fact not established yet", e.g. the required build
+still runs) and review exit 4 ("head moved") are retried on later ticks
+until the card is 3 h past `authored`; then `failed`. Every other exit
+ends the card. Re-queueing = owner moves the card back to `Todo`; the bell
+then starts a new attempt (state key `<card>#<attempt>`).
+
+## 5. Steps
+
+All commands run on the host, in the devtools checkout that holds this
+file, with argv lists (no shell):
+
+1. **Author:** `agent_vm_broker.py run-task --vm <author_vm> --repo <repo>
+   --task-file <tmp> --title "<DFY-n>: <title without marker>"`. The PR
+   number is read from the broker log (`step == "done"`, `pr`), matched by
+   the task id the broker prints.
+2. **Review:** `agent_vm_broker.py review --vm <review_vm> --repo <repo>
+   --pr <N>`. Exit codes are `review-pr.sh`'s.
+3. **Merge:** `scripts/forge/onedev-merge.sh <repo> <N> --squash
+   --delete-branch --expect-head <reviewed head>` with
+   `MERGE_ONEDEV_ENV` = the author VM's `onedev_env` from the broker map.
+   The bell merges for real **only if the map grants `merge` to the author
+   VM** (`may = [..., "merge"]`, owner-edited); otherwise it runs the same
+   call with `--dry-run`, records the outcome and hands the card to the
+   owner. Critical paths and the human-review rule stay in the guard: exit
+   3 is "the owner merges this one".
+
+## 6. Tokens and trust
+
+- The bell runs on the host as the owner. It reads no token itself: Huly
+  through the huly-mcp launcher (`~/.config/huly/huly-mcp.sh`, as
+  doorbell does), OneDev only through the broker and `onedev-merge.sh`,
+  which parse the env files named in the broker map.
+- Nothing from a card reaches the guests except the description, and
+  nothing reaches a host shell.
+- The broker's own refusals hold: it runs only if the host pf filter is
+  active (`agentvm-pf-status`), the author VM may not publish reviews and
+  the review VM may not push.
+
+## 7. VM lifecycle
+
+The VMs run as `_agentvm` (`sudo -n -u _agentvm -H limactl`). The bell
+starts a VM it needs if it is stopped, and stops it again at the end of the
+tick if it started it, so two 4 GiB VMs are not left running. A first start
+that times out on SSH gets one `limactl stop -f` + start retry
+**[measured 2026-12-18]**.
+
+## 8. Running
+
+- `bell.py tick`: one step for at most one card, then exit. Lock file in
+  the state directory; stop switch `~/.config/darkfactory/bell/STOP`.
+- A user LaunchAgent (`com.darkfactory.bell`, every 5 min) runs the tick.
+  It is installed by the owner, not by an agent. Logs go to
+  `~/.local/state/darkfactory/bell/bell.log`.
+- `bell.py tick --dry-run` reads the queue and prints what it would do.
+
+`bell.toml` (`~/.config/darkfactory/bell/bell.toml`, owner-edited):
+
+```toml
+project = "DFY"
+label = "bell"
+creators = ["<owner's Huly email>"]
+repos = ["discovery-toolkit"]
+author_vm = "claude-agent"
+review_vm = "codex-agent"
+```
+
+## 9. Open questions for the owner
+
+1. Creator allow-list: owner only, or also the huly-mcp bot (so a Claude
+   session can queue cards on the owner's word)? Default: owner only.
+2. Real merges: grant `merge` to `claude-agent` in the broker map now, or
+   after a few dry-run cards? Default: dry-run until the owner edits the
+   map.
+3. Repos beyond discovery-toolkit: `discovery` is accepted for the guard
+   too; add it after the first live card?
+
+## 10. Order of work
+
+1. This spec (owner review).
+2. Minimal slice: `bell.py tick` with the queue contract, the state file,
+   author → review → merge (dry-run unless the map grants `merge`), card
+   comments, VM start/stop; unit tests with fakes for tracker, broker and
+   guard. Live run on one discovery-toolkit card.
+3. LaunchAgent plist and runbook.
+4. Fix loop: a request-changes verdict goes back to the author VM as a new
+   task on the same branch (needs a broker `run-task --branch`).
