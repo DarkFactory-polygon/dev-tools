@@ -208,3 +208,21 @@ def test_config_needs_exact_keys(tmp_path: Path) -> None:
     path.write_text('project = "DFY"\n')
     with pytest.raises(bl.BellError):
         bl.load_config(path)
+
+
+def _git(repo: Path, *args: str) -> None:
+    import subprocess
+
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+
+def test_checkout_must_be_clean_master(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "-q", "-b", "master")
+    (tmp_path / "f").write_text("a")
+    _git(tmp_path, "add", "f")
+    _git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x")
+    assert bl.checkout_problem(tmp_path) == ""
+    (tmp_path / "f").write_text("b")
+    assert bl.checkout_problem(tmp_path) == "has uncommitted changes"
+    _git(tmp_path, "checkout", "-q", "-b", "feat/x")
+    assert "not master" in bl.checkout_problem(tmp_path)

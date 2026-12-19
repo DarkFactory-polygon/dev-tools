@@ -461,6 +461,25 @@ def run_logged(
     return done.returncode, done.stdout
 
 
+def checkout_problem(repo: Path) -> str:
+    """Why the checkout running the bell is not the reviewed master, or ''.
+
+    The bell carries merge authority, and the timer runs whatever is checked
+    out here; a feature branch or a local edit would run unreviewed code.
+    """
+    branch = subprocess.run(
+        ["git", "-C", str(repo), "symbolic-ref", "--short", "-q", "HEAD"],
+        capture_output=True, text=True, check=False,
+    ).stdout.strip()  # fmt: skip
+    if branch != "master":
+        return f"is on {branch or 'a detached HEAD'}, not master"
+    dirty = subprocess.run(
+        ["git", "-C", str(repo), "status", "--porcelain", "--untracked-files=no"],
+        capture_output=True, text=True, check=False,
+    ).stdout.strip()  # fmt: skip
+    return "has uncommitted changes" if dirty else ""
+
+
 def load_config(path: Path) -> Config:
     """Read and validate `bell.toml`."""
     try:
@@ -485,6 +504,10 @@ def main(argv: list[str] | None = None) -> int:
     state_dir = args.state.expanduser()
     if (args.config_dir.expanduser() / "STOP").exists():
         print("bell: stop file exists, nothing done")
+        return 0
+    untrusted = checkout_problem(HERE)
+    if untrusted and not args.dry_run:
+        print(f"bell: devtools checkout {untrusted}, nothing done")
         return 0
     try:
         cfg = load_config(args.config_dir.expanduser() / "bell.toml")
