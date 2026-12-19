@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -286,3 +287,43 @@ def test_after_a_fix_round_the_owner_merges_by_default(tmp_path: Path) -> None:
     _bell(tmp_path, tracker, run, merge=True).tick()
     assert _state(tmp_path)["DFY-7"]["state"] == "owner"
     assert "--dry-run" in run.calls[-1][0]
+
+
+def test_hung_vm_start_is_retried_after_a_forced_stop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A `limactl start` that hangs is a failed attempt, not a crash."""
+    calls: list[list[str]] = []
+    states = iter([False, True])
+
+    def fake_run(argv: list[str], **_: object) -> subprocess.CompletedProcess[bytes]:
+        calls.append(argv)
+        if "start" in argv and len([c for c in calls if "start" in c]) == 1:
+            raise subprocess.TimeoutExpired(argv, 1)
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+    monkeypatch.setattr(bl.subprocess, "run", fake_run)
+    monkeypatch.setattr(bl, "vm_running", lambda vm: next(states, True))
+    assert bl.LimaVms().ensure("claude-agent") is True
+    verbs = [c[c.index("claude-agent") - 1] for c in calls]
+    assert verbs == ["--tty=false", "-f", "--tty=false"]
+
+
+def test_vm_start_hanging_twice_is_a_bell_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two hung starts end in BellError; the tick retries on the next run."""
+    stops = 0
+
+    def fake_run(argv: list[str], **_: object) -> subprocess.CompletedProcess[bytes]:
+        nonlocal stops
+        stops += "stop" in argv
+        if "start" in argv:
+            raise subprocess.TimeoutExpired(argv, 1)
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+    monkeypatch.setattr(bl.subprocess, "run", fake_run)
+    monkeypatch.setattr(bl, "vm_running", lambda vm: False)
+    with pytest.raises(bl.BellError, match="did not start"):
+        bl.LimaVms().ensure("claude-agent")
+    assert stops == 2, "a VM left half-started is force-stopped"
