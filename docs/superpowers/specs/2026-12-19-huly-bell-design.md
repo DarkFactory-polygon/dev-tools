@@ -32,8 +32,8 @@ Non-goals:
 
 - No new forge, review or merge logic. Each step is one call of an existing
   entry point; the bell only sequences them and reports.
-- No fix loop. A "request changes" verdict hands the card to the owner;
-  feeding the verdict back to the author VM is a later step (§10).
+- At most one fix round (§11). A second "request changes" verdict hands the
+  card to the owner.
 - No GitHub. Release to GitHub stays a human act (LAN-first workflow).
 - Not a replacement for `doorbell.py`; the two may merge later.
 
@@ -80,7 +80,8 @@ a card comment. The tracker status follows the coarse state.
 | `authored` | `run-task` exit 0, PR #N opened | In Progress | review step |
 | `reviewed` | review exit 0 (approve published) | In Progress | merge step |
 | `merged` | `onedev-merge.sh` exit 0 | Done | — |
-| `owner` | guard exit 3, review exit 1 or 6 | In Progress, label `owner` | — (owner acts) |
+| `rework` | review exit 1 in the first round | In Progress | fix round (§11) |
+| `owner` | guard exit 3, review exit 1 after the fix round or 6, fix round with no commit | In Progress, label `owner` | — (owner acts) |
 | `failed` | any other exit, or a step past its deadline | Backlog | — (owner re-queues) |
 
 Retries: merge exit 2 ("fact not established yet", e.g. the required build
@@ -167,5 +168,30 @@ review_vm = "codex-agent"
    comments, VM start/stop; unit tests with fakes for tracker, broker and
    guard. Live run on one discovery-toolkit card.
 3. LaunchAgent plist and runbook.
-4. Fix loop: a request-changes verdict goes back to the author VM as a new
-   task on the same branch (needs a broker `run-task --branch`).
+4. Fix round (§11).
+
+## 11. Fix round
+
+The review budget of a pull request is one full review and one targeted
+recheck (devtools CLAUDE.md, "Budget of paid runs"). The bell spends exactly
+that and no more:
+
+1. The first review (`agent_vm_broker.py review ... --verdict-out F`) exits
+   1: the verdict is published on OneDev as usual, and the bell keeps its
+   text (capped at 24 KiB) and moves the card to `rework`.
+2. Fix: `agent_vm_broker.py run-task ... --rework-pr N`. The broker reads
+   the pull request as the author VM's account and refuses unless it is
+   open, targets the base, sits on an `agent/...` branch and was submitted by
+   that same account. The guest gets a bundle of that branch at its head
+   and the task text: the original card description plus the verdict,
+   marked as untrusted model text. The broker takes back only commits on top
+   of that head (the §7 checks with the old head as the base) and pushes
+   them as a plain, fast-forward push to the same branch. No new pull
+   request. No new commit: card to the owner.
+3. Targeted re-review: `review ... --targeted`, model half in the review VM
+   over the commits after the last verdict. Exit 0: merge step as before.
+   Exit 1 again, or 6 (budget, stop rule): owner.
+
+The verdict reaches only the author VM, which is already treated as hostile;
+it never reaches a host shell. The guard still checks that the approval is a
+verdict on the current head.

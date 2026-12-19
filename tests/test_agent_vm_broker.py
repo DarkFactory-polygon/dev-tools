@@ -77,6 +77,7 @@ class FakeForge:
     def __init__(self, login: str) -> None:
         self._login = login
         self.opened: list[dict[str, Any]] = []
+        self.pulls: dict[int, dict[str, Any]] = {}
 
     def login(self) -> str:
         return self._login
@@ -92,6 +93,13 @@ class FakeForge:
     def pr_number(self, pr_id: int) -> int:
         assert pr_id == 501
         return 9
+
+    def user_id(self) -> int:
+        return 8
+
+    def pull(self, path: str, number: int) -> dict[str, Any]:
+        assert path == PROJECT
+        return self.pulls[number]
 
 
 class World:
@@ -449,3 +457,45 @@ def test_no_vm_is_touched_without_the_host_filter(
     task.write_text("x")
     argv = ["run-task", "--vm", "claude-agent", "--repo", "r", "--task-file", str(task)]
     assert b.main([*argv, "--title", "t"]) == b.EXIT_REFUSED
+
+
+def _opened(world: World) -> tuple[str, str]:
+    """Run a task and register its PR #9 with the fake forge."""
+    broker, _ = world.broker()
+    task_id, _ = broker.run(world.task())
+    branch = f"agent/{task_id}"
+    world.forge.pulls[9] = {"status": "OPEN", "sourceBranch": branch,
+                            "targetBranch": "master", "submitterId": 8}  # fmt: skip
+    return branch, _git("rev-parse", branch, cwd=world.origin).strip()
+
+
+def test_rework_adds_commits_to_the_same_branch(world: World) -> None:
+    branch, old = _opened(world)
+    broker, guest = world.broker()
+    _, head = broker.rework(world.task(), 9)
+    assert _git("rev-parse", branch, cwd=world.origin).strip() == head
+    assert _git("merge-base", "--is-ancestor", old, head, cwd=world.origin) == ""
+    assert len(world.forge.opened) == 1  # no second pull request
+    for argv, stdin in guest.calls:
+        assert TOKEN.encode() not in " ".join(argv).encode() + stdin
+    assert world.records()[-1]["step"] == "done"
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"status": "MERGED"}, "not open"),
+        ({"sourceBranch": "feature/x"}, "not an agent branch"),
+        ({"submitterId": 6}, "another account"),
+        ({"targetBranch": "release"}, "not on master"),
+    ],
+)
+def test_rework_refuses_a_pull_request_that_is_not_ours(
+    world: World, change: dict[str, Any], reason: str
+) -> None:
+    _opened(world)
+    world.forge.pulls[9].update(change)
+    broker, guest = world.broker()
+    with pytest.raises(b.BrokerError, match=reason):
+        broker.rework(world.task(), 9)
+    assert guest.calls == []

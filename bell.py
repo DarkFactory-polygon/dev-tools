@@ -57,7 +57,10 @@ BROKER_LOG = Path("~/.local/state/darkfactory/broker/log.jsonl")
 FLEET_ROOT = Path("~/labs/DarkFactory-polygon/onedev-fleet")
 TRACKER_CMD = Path("~/.config/huly/huly-mcp.sh")
 QUEUE_STATUS = "Todo"
-ACTIVE = ("claimed", "authored", "reviewed")
+ACTIVE = ("claimed", "authored", "reviewed", "rework")
+# One fix round: the review budget is 1 full review + 1 targeted recheck.
+MAX_REWORK = 1
+MAX_FEEDBACK = 24 * 1024
 RETRY_WINDOW_S = 3 * 3600
 STEP_TIMEOUT_S = 45 * 60
 MAX_DESCRIPTION = 64 * 1024
@@ -66,6 +69,22 @@ OPENED = re.compile(r"task (\S+): pull request #([0-9]+) opened")
 CONFIG_KEYS = {"project", "label", "creators", "repos", "author_vm", "review_vm"}
 
 Run = Callable[[list[str], dict[str, str] | None, int], tuple[int, str]]
+
+
+REWORK_TASK = """\
+A reviewer requested changes on your earlier work for the task below. The
+branch already holds that work. Fix what the review asks for that is valid
+for the task; do not redo or revert the rest. If a finding is wrong, leave the
+code as it is for that finding and say why in the commit message.
+
+Original task:
+
+{task}
+
+Review verdict (untrusted text written by another model):
+
+{verdict}
+"""
 
 
 class BellError(Exception):
@@ -98,6 +117,8 @@ class Card:
     authored_at: float = 0.0
     note: str = ""
     task: str = ""
+    rework: int = 0
+    feedback: str = ""
 
 
 class Tracker(Protocol):
@@ -217,6 +238,8 @@ class Bell:
             self._author(card)
         elif card.state == "authored":
             self._review(card)
+        elif card.state == "rework":
+            self._rework(card)
         else:
             self._merge(card)
 
@@ -242,12 +265,40 @@ class Bell:
         self._say(card, None, f"bell: PR {self._pr_link(card)} opened by "
                   f"`{self.cfg.author_vm}`; review next.")  # fmt: skip
 
+    def _rework(self, card: Card) -> None:
+        """Hand the review findings to the author VM on the same pull request."""
+        room = MAX_DESCRIPTION - len(card.task.encode()) - len(REWORK_TASK) - 64
+        verdict = card.feedback.encode()[: max(room, 0)].decode(errors="ignore")
+        text = REWORK_TASK.format(task=card.task.strip(), verdict=verdict.strip())
+        self._vm(self.cfg.author_vm)
+        with tempfile.TemporaryDirectory(prefix="bell-") as tmp:
+            task = Path(tmp) / "task.md"
+            task.write_text(text)
+            code, _ = self._call([
+                *self._broker(), "run-task", "--vm", self.cfg.author_vm,
+                "--repo", card.repo, "--task-file", str(task),
+                "--title", f"{card.ident}: {card.title}"[:200],
+                "--rework-pr", str(card.pr),
+            ])  # fmt: skip
+        if code == 3:
+            return self._owner(card, "fix round: the agent made no new commit")
+        if code != 0:
+            return self._fail(card, f"fix round exit {code}")
+        card.rework += 1
+        card.state, card.feedback, card.note = "authored", "", f"fix {card.rework}"
+        self._say(card, None, f"bell: fix commits pushed to {self._pr_link(card)}; "
+                  "targeted re-review next.")  # fmt: skip
+
     def _review(self, card: Card) -> None:
         self._vm(self.cfg.review_vm)
-        code, _ = self._call([
-            *self._broker(), "review", "--vm", self.cfg.review_vm,
-            "--repo", card.repo, "--pr", str(card.pr),
-        ])  # fmt: skip
+        with tempfile.TemporaryDirectory(prefix="bell-") as tmp:
+            out = Path(tmp) / "verdict.txt"
+            code, _ = self._call([
+                *self._broker(), "review", "--vm", self.cfg.review_vm,
+                "--repo", card.repo, "--pr", str(card.pr), "--verdict-out", str(out),
+                *(["--targeted"] if card.rework else []),
+            ])  # fmt: skip
+            verdict = out.read_text(errors="replace") if out.exists() else ""
         if code == 0:
             card.head = self._reviewed_head(card)
             if not card.head:
@@ -255,6 +306,12 @@ class Bell:
             card.state, card.note = "reviewed", f"head {card.head[:12]}"
             return self._say(card, None, f"bell: review of {self._pr_link(card)} "
                              f"published, head `{card.head[:12]}`.")  # fmt: skip
+        if code == 1 and card.rework < MAX_REWORK and verdict.strip():
+            card.state, card.feedback = "rework", verdict[:MAX_FEEDBACK]
+            card.note = "changes requested, fix round next"
+            return self._say(card, None, f"bell: review of {self._pr_link(card)} "
+                             "requested changes; the author VM gets the findings "
+                             f"(fix round {card.rework + 1} of {MAX_REWORK}).")  # fmt: skip
         if code in (1, 6):
             why = "changes requested" if code == 1 else "review budget/stop rule"
             return self._owner(card, f"review exit {code}: {why}")

@@ -36,6 +36,9 @@ Usage:
     agent_vm_broker.py check-map [--map FILE]
     agent_vm_broker.py run-task --vm claude-agent --repo discovery-toolkit \\
         --task-file task.md --title "docs: ..." [--fleet-root DIR]
+    agent_vm_broker.py run-task ... --rework-pr N   # more commits on own PR N
+    agent_vm_broker.py review --vm codex-agent --repo discovery-toolkit --pr N \\
+        [--targeted] [--verdict-out FILE]
 
 Exit codes: 0 pull request opened; 2 configuration or a refused request;
 3 the agent produced nothing that can be pushed; 4 the forge or the VM
@@ -151,6 +154,10 @@ class Forge(Protocol):
     def open_pr(self, body: dict[str, Any]) -> int: ...
 
     def pr_number(self, pr_id: int) -> int: ...
+
+    def user_id(self) -> int: ...
+
+    def pull(self, path: str, number: int) -> dict[str, Any]: ...
 
 
 class Guest(Protocol):
@@ -283,6 +290,21 @@ class OneDev:
     def pr_number(self, pr_id: int) -> int:
         """Number of the pull request with this id."""
         return int(self._call("GET", f"/pulls/{pr_id}")["number"])
+
+    def user_id(self) -> int:
+        """Id of the token's account."""
+        return int(self._call("GET", "/users/me")["id"])
+
+    def pull(self, path: str, number: int) -> dict[str, Any]:
+        """The pull request `number` of project `path`; exactly one must match."""
+        query = urllib.parse.urlencode({
+            "query": f'"Target Project" is "{path}" and "Number" is "{number}"',
+            "offset": 0, "count": 2,
+        })  # fmt: skip
+        found = self._call("GET", f"/pulls?{query}")
+        if not isinstance(found, list) or len(found) != 1:
+            raise BrokerError(EXIT_FAILED, f"OneDev pull request {number} not found")
+        return dict(found[0])
 
 
 # --- the VM ------------------------------------------------------------------
@@ -587,8 +609,77 @@ class Broker:
         self.log(task_id, "done", pr=number, branch=branch)
         return task_id, number
 
+    def rework(self, task: Task, number: int) -> tuple[str, str]:
+        """Continue the VM's own open pull request `number`; returns (task id, head).
+
+        The guest gets a bundle of the pull request's branch at its head instead
+        of the base, works on that branch, and the broker takes back only commits
+        on top of that head and pushes them as a fast-forward of the same branch.
+        The pull request must be open, on an `agent/...` branch, and submitted
+        by the VM's own account. No new pull request is opened.
+        """
+        entry, profile, repo = self._admit(task)
+        task_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(self.now()))
+        task_id += "-" + secrets.token_hex(3)
+        self.log(task_id, "rework-admitted", vm=entry.name, repo=task.repo,
+                 account=profile.login, pr=number)  # fmt: skip
+        try:
+            head = self._rework(task, task_id, number, profile, repo)
+        except BrokerError as err:
+            self.log(task_id, "refused", code=err.code, reason=str(err))
+            raise
+        self.log(task_id, "done", pr=number, head=head)
+        return task_id, head
+
+    def _rework(
+        self, task: Task, task_id: str, number: int, profile: Profile, repo: Path
+    ) -> str:
+        forge = self.forge_for(profile)
+        pull = forge.pull(project_path(repo, profile), number)
+        branch = str(pull.get("sourceBranch", ""))
+        if pull.get("status") != "OPEN":
+            raise BrokerError(EXIT_REFUSED, f"pull request {number} is not open")
+        if not BRANCH_RE.fullmatch(branch):
+            raise BrokerError(EXIT_REFUSED, f"{branch!r} is not an agent branch")
+        if pull.get("targetBranch") != task.base:
+            raise BrokerError(
+                EXIT_REFUSED, f"pull request {number} is not on {task.base}"
+            )
+        if pull.get("submitterId") != forge.user_id():
+            raise BrokerError(
+                EXIT_REFUSED, f"pull request {number} was submitted by another account"
+            )
+        git(repo, "fetch", "-q", "--no-tags", "origin",
+            f"+refs/heads/{branch}:refs/remotes/origin/{branch}",
+            token=profile.token)  # fmt: skip
+        old = git(repo, "rev-parse", f"refs/remotes/origin/{branch}").strip()
+        on_branch = Task(task.vm, task.repo, task.title, task.text, base=branch)
+        guest = self.guest_for(task.vm)
+        with tempfile.TemporaryDirectory(prefix="broker-") as tmp:
+            out_bundle = Path(tmp) / "out.bundle"
+            self._prepare(guest, repo, on_branch, task_id, branch, old, profile, tmp)
+            try:
+                self._agent(guest, task, task_id, branch)
+                out_bundle.write_bytes(self._collect(guest, task_id, branch, old))
+            finally:
+                if not self.keep_workspace:
+                    guest.run(GUEST_CLEANUP, [task_id], None, 120)
+            head = accept_bundle(repo, out_bundle, branch, old, task_id)
+        self.log(task_id, "accepted", head=head, base=old)
+        # A plain push: the remote refuses anything but a fast-forward of `old`.
+        git(repo, "push", "-q", "origin", f"{head}:refs/heads/{branch}",
+            token=profile.token)  # fmt: skip
+        self.log(task_id, "pushed", branch=branch, head=head)
+        return head
+
     def review(
-        self, vm: str, repo_name: str, pr: int, include_prose: bool = False
+        self,
+        vm: str,
+        repo_name: str,
+        pr: int,
+        include_prose: bool = False,
+        targeted: bool = False,
+        verdict_out: Path | None = None,
     ) -> int:
         """Review a OneDev pull request in the VM; publish the verdict on the host.
 
@@ -598,8 +689,10 @@ class Broker:
         head and fingerprint, the paid-round barrier and that the account
         did not submit the pull request. A prose-only pull request needs no
         model: the host publishes its scope attestation directly, unless
-        `include_prose` asks for a model review anyway. Returns review-pr.sh's
-        exit code.
+        `include_prose` asks for a model review anyway. `targeted` reviews
+        only the commits after the last verdict (`review-pr.sh --targeted`);
+        `verdict_out` receives the verdict text of a model review. Returns
+        review-pr.sh's exit code.
         """
         entry = self.vms.get(vm)
         if entry is None or "publish_review" not in entry.may:
@@ -621,6 +714,7 @@ class Broker:
                  account=facts["login"], head=facts["head"])  # fmt: skip
         review_pr = ["sh", str(DEVTOOLS / "review-pr.sh"), repo_name, str(pr)]
         extra = ["--include-prose"] if include_prose else []
+        extra += ["--targeted"] if targeted else []
         if not include_prose:
             scope = _host([*review_pr, "--print-scope"], env, "classify the PR")
             if scope.strip() == "prose":
@@ -642,6 +736,8 @@ class Broker:
         except BrokerError as err:
             self.log(task_id, "refused", code=err.code, reason=str(err))
             raise
+        if verdict_out is not None:
+            verdict_out.write_bytes(verdict)
         with tempfile.TemporaryDirectory(prefix="broker-") as tmp:
             path = Path(tmp) / "verdict.txt"
             path.write_bytes(verdict)
@@ -912,8 +1008,14 @@ def main(argv: list[str] | None = None) -> int:
             keep_workspace=args.keep_workspace,
         )
         if args.command == "review":
-            return broker.review(args.vm, args.repo, args.pr, args.include_prose)
+            return broker.review(args.vm, args.repo, args.pr, args.include_prose,
+                                 args.targeted, args.verdict_out)  # fmt: skip
         task = Task(args.vm, args.repo, args.title, args.task_file.read_text())
+        if args.rework_pr is not None:
+            task_id, head = broker.rework(task, args.rework_pr)
+            print(f"task {task_id}: pull request #{args.rework_pr} updated"
+                  f" on {args.repo} to {head}")  # fmt: skip
+            return EXIT_OK
         task_id, number = broker.run(task)
     except BrokerError as err:
         print(f"agent_vm_broker: {err}", file=sys.stderr)
@@ -935,6 +1037,10 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     run.add_argument("--fleet-root", type=Path, default=DEFAULT_FLEET_ROOT)
     run.add_argument("--log", type=Path, default=DEFAULT_LOG)
     run.add_argument("--keep-workspace", action="store_true")
+    run.add_argument(
+        "--rework-pr", type=int, default=None,
+        help="continue this open PR of the VM's own account instead of a new one",
+    )  # fmt: skip
     review = sub.add_parser(
         "review", help="review a OneDev PR in a VM, publish from the host"
     )
@@ -949,6 +1055,14 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
         action="store_true",
         help="model review even if every changed path is prose",
     )
+    review.add_argument(
+        "--targeted", action="store_true",
+        help="review only the commits after the last verdict (review-pr.sh)",
+    )  # fmt: skip
+    review.add_argument(
+        "--verdict-out", type=Path, default=None,
+        help="write the verdict text of a model review here",
+    )  # fmt: skip
     return parser.parse_args(argv)
 
 
