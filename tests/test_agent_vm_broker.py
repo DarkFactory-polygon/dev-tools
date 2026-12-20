@@ -36,6 +36,7 @@ case "${FAKE_AGENT:-commit}" in
             git commit -q -m "docs: agent line" ;;
     dirty) echo "left over" >> README.md ;;
     none) : ;;
+    empty) git commit -q --allow-empty -m "chore: finding declined" ;;
     fail) echo "boom" >&2; exit 1 ;;
 esac
 printf '{"is_error": false, "num_turns": 3, "total_cost_usd": 0.01, "result": "ok"}'
@@ -479,6 +480,16 @@ def test_rework_adds_commits_to_the_same_branch(world: World) -> None:
     for argv, stdin in guest.calls:
         assert TOKEN.encode() not in " ".join(argv).encode() + stdin
     assert world.records()[-1]["step"] == "done"
+
+
+def test_rework_that_changes_no_file_is_not_pushed(world: World) -> None:
+    """A fix round of empty commits is 'nothing pushable' (3), not a push."""
+    branch, old = _opened(world)
+    broker, _ = world.broker("empty")
+    with pytest.raises(b.BrokerError, match="unchanged") as err:
+        broker.rework(world.task(), 9)
+    assert err.value.code == b.EXIT_NOTHING
+    assert _git("rev-parse", branch, cwd=world.origin).strip() == old
 
 
 @pytest.mark.parametrize(

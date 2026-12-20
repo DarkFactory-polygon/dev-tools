@@ -286,7 +286,7 @@ class Bell:
                 "--rework-pr", str(card.pr),
             ])  # fmt: skip
         if code == 3:
-            return self._owner(card, "fix round: the agent made no new commit")
+            return self._owner(card, "fix round: the agent changed no file")
         if code != 0:
             return self._fail(card, f"fix round exit {code}")
         card.rework += 1

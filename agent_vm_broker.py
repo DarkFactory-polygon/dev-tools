@@ -665,6 +665,12 @@ class Broker:
                 if not self.keep_workspace:
                     guest.run(GUEST_CLEANUP, [task_id], None, 120)
             head = accept_bundle(repo, out_bundle, branch, old, task_id)
+        if _tree(repo, head) == _tree(repo, old):
+            # Empty commits or commit + revert: nothing for a targeted review
+            # to read, so a fix round that changed nothing is not pushed.
+            raise BrokerError(
+                EXIT_NOTHING, f"the fix round left the tree of {branch} unchanged"
+            )
         self.log(task_id, "accepted", head=head, base=old)
         # A plain push: the remote refuses anything but a fast-forward of `old`.
         git(repo, "push", "-q", "origin", f"{head}:refs/heads/{branch}",
@@ -928,6 +934,11 @@ class Broker:
         number = forge.pr_number(pr_id)
         self.log(task_id, "opened", pr=number, pr_id=pr_id)
         return number
+
+
+def _tree(repo: Path, commit: str) -> str:
+    """Tree id of `commit`."""
+    return git(repo, "rev-parse", f"{commit}^{{tree}}").strip()
 
 
 def _bundle_with_branch(repo: Path, sha: str, base: str, tmp: Path) -> Path:
