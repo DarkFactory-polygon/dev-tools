@@ -716,6 +716,7 @@ class Broker:
             [str(DEVTOOLS / "scripts/forge/onedev-review-facts.sh"), repo_name,
              str(pr)], env, "read the pull request")  # fmt: skip
         facts = json.loads(facts_raw)
+        sync_checkout(repo, str(facts["base"]))
         self.log(task_id, "review-admitted", vm=vm, repo=repo_name, pr=pr,
                  account=facts["login"], head=facts["head"])  # fmt: skip
         review_pr = ["sh", str(DEVTOOLS / "review-pr.sh"), repo_name, str(pr)]
@@ -934,6 +935,38 @@ class Broker:
         number = forge.pr_number(pr_id)
         self.log(task_id, "opened", pr=number, pr_id=pr_id)
         return number
+
+
+def sync_checkout(repo: Path, base: str) -> None:
+    """Bring the fleet clone's checkout to `origin/<base>` before a review.
+
+    The host half of a review (`review-pr.sh`) reads the trusted kit, prompt
+    and schema from the clone's working tree, while the guest reads them
+    from the `origin/<base>` it is handed: a checkout behind the remote
+    gives two fingerprints and the publication is refused. A clean checkout
+    of `base` behind `origin/<base>` is fast-forwarded; any other state
+    (another branch, local changes or commits) is refused, never reset.
+    """
+    remote = f"refs/remotes/origin/{base}"
+    try:
+        branch = git(repo, "symbolic-ref", "-q", "--short", "HEAD").strip()
+    except BrokerError:
+        branch = ""  # detached HEAD
+    if branch != base:
+        raise BrokerError(EXIT_REFUSED, f"{repo.name}: the checkout is not on {base}")
+    if git(repo, "status", "--porcelain", "--untracked-files=no").strip():
+        raise BrokerError(EXIT_REFUSED, f"{repo.name}: the checkout has changes")
+    head = git(repo, "rev-parse", "HEAD").strip()
+    target = git(repo, "rev-parse", remote).strip()
+    if head == target:
+        return
+    try:
+        git(repo, "merge-base", "--is-ancestor", head, target)
+    except BrokerError as err:
+        raise BrokerError(
+            EXIT_REFUSED, f"{repo.name}: {base} has commits not on origin/{base}"
+        ) from err
+    git(repo, "merge", "-q", "--ff-only", target)
 
 
 def _tree(repo: Path, commit: str) -> str:
