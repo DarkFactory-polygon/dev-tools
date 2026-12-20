@@ -510,3 +510,48 @@ def test_rework_refuses_a_pull_request_that_is_not_ours(
     with pytest.raises(b.BrokerError, match=reason):
         broker.rework(world.task(), 9)
     assert guest.calls == []
+
+
+def _origin_ahead(world: World) -> str:
+    """Push one commit to origin/master and leave the checkout behind it."""
+    (world.repo / "NEW.md").write_text("new\n")
+    _git("add", "NEW.md", cwd=world.repo)
+    _git("-c", "user.name=x", "-c", "user.email=x@x", "commit", "-q", "-m",
+         "ahead", cwd=world.repo)  # fmt: skip
+    _git("push", "-q", "origin", "HEAD:master", cwd=world.repo)
+    ahead = _git("rev-parse", "HEAD", cwd=world.repo).strip()
+    _git("reset", "-q", "--hard", world.base_sha, cwd=world.repo)
+    _git("fetch", "-q", "origin", cwd=world.repo)
+    return ahead
+
+
+def test_sync_checkout_fast_forwards_a_clean_checkout(world: World) -> None:
+    """A checkout behind origin/<base> reaches it, so host and guest agree."""
+    ahead = _origin_ahead(world)
+    b.sync_checkout(world.repo, "master")
+    assert _git("rev-parse", "HEAD", cwd=world.repo).strip() == ahead
+
+
+@pytest.mark.parametrize(
+    ("spoil", "reason"),
+    [
+        (["switch", "-q", "-c", "other"], "not on master"),
+        (["checkout", "-q", "--detach"], "not on master"),
+        (None, "has changes"),
+        (["commit", "-q", "--allow-empty", "-m", "local"], "not on origin"),
+    ],
+)
+def test_sync_checkout_refuses_rather_than_resets(
+    world: World, spoil: list[str] | None, reason: str
+) -> None:
+    """Another branch, local edits or local commits are refused, untouched."""
+    _origin_ahead(world)
+    if spoil is None:
+        (world.repo / "README.md").write_text("edited\n")
+    else:
+        _git("-c", "user.name=x", "-c", "user.email=x@x", *spoil, cwd=world.repo)
+    before = _git("rev-parse", "HEAD", cwd=world.repo).strip()
+    with pytest.raises(b.BrokerError, match=reason) as err:
+        b.sync_checkout(world.repo, "master")
+    assert err.value.code == b.EXIT_REFUSED
+    assert _git("rev-parse", "HEAD", cwd=world.repo).strip() == before
