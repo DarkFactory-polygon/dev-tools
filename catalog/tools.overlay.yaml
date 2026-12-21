@@ -369,6 +369,24 @@ tools:
     authority: human
     status: active
     verified: true
+  devtools:make:kb-check:
+    when: find vault notes that state a version or GitHub location other than the source, and see what a vault search offers an agent per fact
+    outputs: markdown report on stdout or --report FILE; with --history FILE one JSON line of counts appended; exit 0 nothing to review, 1 lines to review, 2 unreadable input
+    side_effects: [writes-out]
+    cost: free
+    authority: agent
+    status: active
+    notes: no model call; a line stated on purpose is waived in kbfacts/waivers.toml with a reason, through a PR
+    verified: false
+  devtools:make:kb-facts:
+    when: render the current version, GitHub location, default branch, last commit and CI workflows of every manifest repository
+    outputs: markdown page marked generated on stdout; with --out FILE, written to the selected file
+    side_effects: [writes-out]
+    cost: free
+    authority: agent
+    status: active
+    notes: the last commit is the state of the local clones, so the page describes the machine it was rendered on
+    verified: false
   devtools:make:morning:
     when: start of the day - fetch, status, inbox
     outputs: combined report on stdout

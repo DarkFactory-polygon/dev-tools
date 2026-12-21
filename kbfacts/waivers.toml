@@ -1,0 +1,19 @@
+# Lines of the vault that state a version or location other than the source
+# on purpose. `make kb-check` does not report a waived line. A waiver is keyed
+# by note and value, so it survives edits that move the line. Every waiver
+# carries a reason; the owner accepts it by merging the PR that adds it.
+
+[[waiver]]
+note = "README.md"
+value = "andrei-shtanakov/devtools"
+reason = "rule 5 of the vault: issue references name the repositories the history was made in"
+
+[[waiver]]
+note = "components/discovery-toolkit.md"
+value = "1.4"
+reason = "the version of DISCOVERY-BRIEF-CONTRACT.md, not of the package"
+
+[[waiver]]
+note = "decisions/DF-014-bundle-as-verification-oracle.md"
+value = "4.5.0"
+reason = "the spec-runner release that shipped `verify --criteria`"

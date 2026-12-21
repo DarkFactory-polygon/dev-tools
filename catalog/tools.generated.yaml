@@ -334,6 +334,22 @@ tools:
   source: issue_console.py
   impl: uv run --frozen python ./issue_console.py --root $(WORKSPACE)
   source_authority_root: false
+- id: devtools:make:kb-check
+  repo: devtools
+  kind: make
+  invoke: make kb-check
+  summary: vault notes against those facts + what a vault search offers per fact, no model (VAULT=/path; ARGS='--report FILE --history FILE')
+  source: kbfacts/__main__.py
+  impl: uv run --frozen python -m kbfacts check --workspace $(WORKSPACE) --manifest $(MANIFEST) --vault $(VAULT) $(ARGS)
+  source_authority_root: false
+- id: devtools:make:kb-facts
+  repo: devtools
+  kind: make
+  invoke: make kb-facts
+  summary: repository facts (version, GitHub location, branch, CI) from the manifests and git, as markdown (ARGS='--out FILE')
+  source: kbfacts/__main__.py
+  impl: uv run --frozen python -m kbfacts render --workspace $(WORKSPACE) --manifest $(MANIFEST) $(ARGS)
+  source_authority_root: false
 - id: devtools:make:morning
   repo: devtools
   kind: make
