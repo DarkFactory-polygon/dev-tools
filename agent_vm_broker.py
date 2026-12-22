@@ -89,8 +89,12 @@ BRANCH_RE = re.compile(r"agent/[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}")
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 MERGE_STRATEGY = "SQUASH_SOURCE_BRANCH_COMMITS"
 # The VMs run as the macOS user _agentvm, whose sockets the host pf anchor keeps off the
-# LAN (scripts/agentvm/, runbook docs/runbooks/agent-vm-host-filter.md).
-LIMACTL = ("sudo", "-n", "-u", "_agentvm", "-H", "/opt/homebrew/bin/limactl")
+# LAN (scripts/agentvm/, runbook docs/runbooks/agent-vm-host-filter.md). The wrapper runs
+# limactl under a Seatbelt profile that denies ICMP, which pf cannot match by user.
+LIMACTL = (
+    "sudo", "-n", "-u", "_agentvm", "-H",
+    "/usr/local/libexec/darkfactory/agentvm-limactl",
+)  # fmt: skip
 HOST_FILTER_STATUS = ("sudo", "-n", "/usr/local/libexec/darkfactory/agentvm-pf-status")
 GUEST_TOOLS = ",".join(
     [
@@ -332,8 +336,10 @@ def run_capped(
 ) -> subprocess.CompletedProcess[bytes]:
     """Run a command, reading at most `limit` bytes of stdout and of stderr.
 
-    The guest is untrusted: an output over the limit kills the command and
-    fails, instead of being buffered whole on the host first.
+    The guest is untrusted: an output over the limit or a timeout ends the call
+    with a refusal, even when the command itself cannot be killed. `limactl` runs
+    through sudo, and the owner may not signal root's sudo process (EPERM); such a
+    child is left behind and ends with its VM.
     """
     # A session of its own: `limactl shell` runs ssh as a child that keeps
     # the pipes open, so the whole group is killed, not the parent alone.
@@ -344,56 +350,59 @@ def run_capped(
         stderr=subprocess.PIPE,
         start_new_session=True,
     )
-    timed_out = threading.Event()
-
-    def kill() -> None:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-
-    def expire() -> None:
-        timed_out.set()
-        kill()
-
-    timer = threading.Timer(timeout, expire)
-    timer.start()
+    assert proc.stdin and proc.stdout and proc.stderr
+    deadline = time.monotonic() + timeout
     chunks: dict[str, bytes] = {}
     over: list[str] = []
+    ended = threading.Semaphore(0)
+
+    def feed(stream: IO[bytes]) -> None:
+        try:
+            stream.write(stdin)
+            stream.close()
+        except BrokenPipeError:
+            pass
 
     def drain(name: str, stream: IO[bytes]) -> None:
         data = bytearray()
-        while block := stream.read(65536):
+        while block := stream.read1(65536):  # type: ignore[attr-defined]
             if len(data) + len(block) > limit:
                 over.append(name)
-                kill()
                 break
             data += block
         chunks[name] = bytes(data)
+        stream.close()  # a flooding writer gets SIGPIPE
+        ended.release()
 
-    readers = [
-        threading.Thread(target=drain, args=(name, stream))
-        for name, stream in (("out", proc.stdout), ("err", proc.stderr))
-        if stream is not None
-    ]
-    for reader in readers:
-        reader.start()
-    try:
-        if proc.stdin is not None:
-            proc.stdin.write(stdin)
-            proc.stdin.close()
-    except BrokenPipeError:
-        pass
-    for reader in readers:
-        reader.join()
-    code = proc.wait()
-    timer.cancel()
+    # Daemons: a pipe held open by a child that cannot be killed blocks nobody.
+    for target, args in (
+        (feed, (proc.stdin,)),
+        (drain, ("out", proc.stdout)),
+        (drain, ("err", proc.stderr)),
+    ):
+        threading.Thread(target=target, args=args, daemon=True).start()
+    timed_out = False
+    for _ in range(2):
+        if not ended.acquire(timeout=max(0.0, deadline - time.monotonic())):
+            timed_out = True
+        if timed_out or over:
+            break
+    if not over and not timed_out:
+        try:
+            proc.wait(max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            timed_out = True
+    if over or timed_out:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
     if over:
         raise BrokerError(EXIT_REFUSED, f"guest output over {limit} bytes: {over}")
-    if timed_out.is_set():
+    if timed_out:
         raise BrokerError(EXIT_FAILED, f"guest command timed out after {timeout} s")
     return subprocess.CompletedProcess(
-        list(command), code, chunks.get("out", b""), chunks.get("err", b"")
+        list(command), proc.returncode, chunks.get("out", b""), chunks.get("err", b"")
     )
 
 
@@ -411,6 +420,17 @@ def host_filter_active() -> bool:
     """Whether the host pf anchor that keeps the VMs off the LAN is loaded."""
     out = subprocess.run(list(HOST_FILTER_STATUS), capture_output=True, check=False)
     return out.returncode == 0
+
+
+def guest_root_locked(vm: str) -> bool:
+    """Whether the guest user of `limactl shell` can become `agent` and not root."""
+    script = "sudo -n -u agent true && ! sudo -n true 2>/dev/null && echo locked"
+    command = [*LIMACTL, "shell", "--workdir", "/", vm, "sh", "-c", script]
+    try:
+        out = run_capped(command, b"", 60, 4096)
+    except BrokerError:
+        return False
+    return out.returncode == 0 and out.stdout.strip() == b"locked"
 
 
 GUEST_PREPARE = r"""
@@ -1045,6 +1065,12 @@ def main(argv: list[str] | None = None) -> int:
             raise BrokerError(EXIT_REFUSED, "host network filter is not active")
         if not vm_running(args.vm):
             raise BrokerError(EXIT_REFUSED, f"VM {args.vm} is not running")
+        if not guest_root_locked(args.vm):
+            raise BrokerError(
+                EXIT_REFUSED,
+                f"guest root of {args.vm} is not locked"
+                " (scripts/agentvm/guest-root.sh lock)",
+            )
         broker = Broker(
             vms,
             args.fleet_root.expanduser(),

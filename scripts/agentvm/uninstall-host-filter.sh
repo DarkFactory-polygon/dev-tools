@@ -6,6 +6,23 @@ set -eu
 VMS="${AGENTVM_VMS:-claude-agent codex-agent}"
 VM_USER=_agentvm VM_HOME=/private/var/agentvm LIMACTL=/opt/homebrew/bin/limactl
 ANCHOR=com.apple/250.DarkFactoryAgentVM PLIST=/Library/LaunchDaemons/com.darkfactory.agentvm-pf.plist
+# macOS keeps agents of its own (cfprefsd, lsd, secd) for a user long after its VMs stopped,
+# so only these processes mean that a VM runs.
+vm_processes() { pgrep -u _agentvm -f 'limactl|com.apple.Virtualization' >/dev/null 2>&1; }
+
+# Ends every process of _agentvm, macOS's agents too. Call it only when no VM runs.
+stop_user() {
+  tries=0
+  while :; do
+    launchctl bootout "user/$(id -u _agentvm)" 2>/dev/null || true
+    pkill -KILL -u _agentvm 2>/dev/null || true; pkill -KILL -U _agentvm 2>/dev/null || true
+    sleep 1
+    pgrep -u _agentvm >/dev/null 2>&1 || pgrep -U _agentvm >/dev/null 2>&1 || return 0
+    tries=$((tries+1))
+    [ $tries -lt 10 ] || { echo "_agentvm processes survive" >&2; exit 1; }
+  done
+}
+
 # chown a tree that _agentvm controlled. Every _agentvm process and launchd job is stopped,
 # then the tree is moved into a fresh root-only (0700) staging directory, where no
 # _agentvm process can reach it, and checked and chowned there before it is moved back.
@@ -13,12 +30,7 @@ ANCHOR=com.apple/250.DarkFactoryAgentVM PLIST=/Library/LaunchDaemons/com.darkfac
 # (a planted hard or symbolic link) aborts; ACLs, immutable/append flags, setuid/setgid
 # and group/other write are stripped before the owner changes.
 safe_chown() {  # owner:group dir
-  launchctl bootout "user/$(id -u _agentvm)" 2>/dev/null || true
-  pkill -KILL -u _agentvm 2>/dev/null || true; pkill -KILL -U _agentvm 2>/dev/null || true
-  sleep 1
-  if pgrep -u _agentvm >/dev/null 2>&1 || pgrep -U _agentvm >/dev/null 2>&1; then
-    echo "_agentvm processes survive" >&2; exit 1
-  fi
+  stop_user
   # The staging parent is root-owned on the same volume, so _agentvm can rename nothing on
   # the path; paths below are relative to the stage itself.
   install -d -o root -g wheel -m 700 "${AGENTVM_STAGE_ROOT:-/private/var/db/darkfactory-agentvm}"
@@ -34,6 +46,9 @@ safe_chown() {  # owner:group dir
 ' "$stage" "$bad" >&2
     exit 1
   fi
+  # Run state of the old home. Deleted only here: before the check above, a planted link
+  # in place of the VM directory would aim this at another directory.
+  find -P "$t" -xdev -maxdepth 2 -type f \( -name '*.pid' -o -name ssh.config \) -delete
   find -P "$t" -xdev \( -type d -o -type f \) -exec chflags -h nouchg,noschg,nouappnd,nosappnd {} +
   find -P "$t" -xdev \( -type d -o -type f \) -exec chmod -h -N {} + 2>/dev/null || true
   find -P "$t" -xdev \( -type d -o -type f \) -exec chmod -h u-s,g-s,go-w {} +
@@ -50,13 +65,15 @@ for a in "$@"; do case $a in --restore-vms) restore=1;; --delete-user) delete_us
 for vm in $VMS; do
   [ -d "$VM_HOME/.lima/$vm" ] && sudo -u "$VM_USER" -H "$LIMACTL" stop "$vm" 2>/dev/null || true
 done
-i=0; while pgrep -u "$VM_USER" >/dev/null 2>&1 && [ $i -lt 30 ]; do sleep 1; i=$((i+1)); done
-if pgrep -u "$VM_USER" >/dev/null 2>&1; then echo "VMs of $VM_USER still run, nothing changed" >&2; exit 1; fi
+i=0; while vm_processes && [ $i -lt 30 ]; do sleep 1; i=$((i+1)); done
+if vm_processes; then echo "VMs of $VM_USER still run, nothing changed" >&2; exit 1; fi
+stop_user  # before anything is removed: if it fails, the filter is still whole
 rm -f /etc/sudoers.d/darkfactory-agentvm  # no new _agentvm process from here on
 launchctl bootout system "$PLIST" 2>/dev/null || true
 rm -f "$PLIST"
 pfctl -q -a "$ANCHOR" -F all 2>/dev/null || true
 rm -f /etc/sudoers.d/darkfactory-agentvm /usr/local/etc/darkfactory/agentvm.pf.conf \
+  /usr/local/etc/darkfactory/agentvm.sb /usr/local/libexec/darkfactory/agentvm-limactl \
   /usr/local/libexec/darkfactory/agentvm-pf-apply /usr/local/libexec/darkfactory/agentvm-pf-status
 echo "filter removed"
 
@@ -65,11 +82,16 @@ if [ $restore -eq 1 ]; then
     src="$VM_HOME/.lima/$vm" dst="$OWNER_HOME/.lima/$vm"
     [ -d "$src" ] || continue
     [ -e "$dst" ] && { echo "$dst exists, $vm left in $src" >&2; continue; }
-    mv "$src" "$dst"; rm -f "$dst"/*.sock "$dst"/*.pid; safe_chown "$OWNER:staff" "$dst"
+    mv "$src" "$dst"; safe_chown "$OWNER:staff" "$dst"
     echo "$vm restored to $dst"
   done
 fi
 if [ $delete_user -eq 1 ]; then
+  # A VM left here (name taken in ~/.lima, or not in VMS) would lose its disk with the home.
+  for left in "$VM_HOME"/.lima/*/lima.yaml; do
+    [ -e "$left" ] || continue
+    echo "user $VM_USER kept: ${left%/lima.yaml} was not restored" >&2; exit 1
+  done
   rm -rf "$VM_HOME"; dscl . -delete "/Users/$VM_USER"; dscl . -delete "/Groups/$VM_USER"
   echo "user $VM_USER deleted"
 fi

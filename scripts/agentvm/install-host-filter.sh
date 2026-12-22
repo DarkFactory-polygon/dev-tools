@@ -10,6 +10,23 @@ VM_ID=470
 VM_HOME=/private/var/agentvm
 LIMACTL=/opt/homebrew/bin/limactl
 
+# macOS keeps agents of its own (cfprefsd, lsd, secd) for a user long after its VMs stopped,
+# so only these processes mean that a VM runs.
+vm_processes() { pgrep -u _agentvm -f 'limactl|com.apple.Virtualization' >/dev/null 2>&1; }
+
+# Ends every process of _agentvm, macOS's agents too. Call it only when no VM runs.
+stop_user() {
+  tries=0
+  while :; do
+    launchctl bootout "user/$(id -u _agentvm)" 2>/dev/null || true
+    pkill -KILL -u _agentvm 2>/dev/null || true; pkill -KILL -U _agentvm 2>/dev/null || true
+    sleep 1
+    pgrep -u _agentvm >/dev/null 2>&1 || pgrep -U _agentvm >/dev/null 2>&1 || return 0
+    tries=$((tries+1))
+    [ $tries -lt 10 ] || { echo "_agentvm processes survive" >&2; exit 1; }
+  done
+}
+
 # chown a tree that _agentvm controlled. Every _agentvm process and launchd job is stopped,
 # then the tree is moved into a fresh root-only (0700) staging directory, where no
 # _agentvm process can reach it, and checked and chowned there before it is moved back.
@@ -17,12 +34,7 @@ LIMACTL=/opt/homebrew/bin/limactl
 # (a planted hard or symbolic link) aborts; ACLs, immutable/append flags, setuid/setgid
 # and group/other write are stripped before the owner changes.
 safe_chown() {  # owner:group dir
-  launchctl bootout "user/$(id -u _agentvm)" 2>/dev/null || true
-  pkill -KILL -u _agentvm 2>/dev/null || true; pkill -KILL -U _agentvm 2>/dev/null || true
-  sleep 1
-  if pgrep -u _agentvm >/dev/null 2>&1 || pgrep -U _agentvm >/dev/null 2>&1; then
-    echo "_agentvm processes survive" >&2; exit 1
-  fi
+  stop_user
   # The staging parent is root-owned on the same volume, so _agentvm can rename nothing on
   # the path; paths below are relative to the stage itself.
   install -d -o root -g wheel -m 700 "${AGENTVM_STAGE_ROOT:-/private/var/db/darkfactory-agentvm}"
@@ -53,9 +65,18 @@ for vm in $VMS; do
   case " $running " in *" $vm "*) echo "stop $vm first: limactl stop $vm" >&2; exit 1;; esac
 done
 
-if pgrep -u "$VM_USER" >/dev/null 2>&1; then
+if vm_processes; then
   echo "VMs of $VM_USER run; stop them: sudo -u $VM_USER -H $LIMACTL stop <vm>" >&2; exit 1
 fi
+
+# Root works in the home of _agentvm below: no process of it may be there to swap a path,
+# none may start, and a link it planted earlier is refused.
+rm -f /etc/sudoers.d/darkfactory-agentvm
+if id -u "$VM_USER" >/dev/null 2>&1; then stop_user; fi
+for p in "$VM_HOME" "$VM_HOME/.lima" "$VM_HOME/.lima/_config" "$VM_HOME/.lima/_config/user" \
+  "$VM_HOME/.lima/_config/user.pub"; do
+  [ ! -L "$p" ] || { echo "refusing, $p is a link" >&2; exit 1; }
+done
 
 echo "1/5 user $VM_USER (uid $VM_ID): the VM processes run as it, and pf matches it"
 if ! dscl . -read "/Groups/$VM_USER" >/dev/null 2>&1; then
@@ -73,9 +94,11 @@ if ! dscl . -read "/Users/$VM_USER" >/dev/null 2>&1; then
 fi
 install -d -o "$VM_USER" -g "$VM_USER" -m 700 "$VM_HOME" "$VM_HOME/.lima"
 
-echo "2/5 pf anchor com.apple/250.DarkFactoryAgentVM + apply/status helpers"
+echo "2/5 pf anchor com.apple/250.DarkFactoryAgentVM, Seatbelt profile (no ICMP), helpers"
 install -d -o root -g wheel -m 755 /usr/local/etc/darkfactory /usr/local/libexec/darkfactory
 install -o root -g wheel -m 644 "$HERE/agentvm.pf.conf" /usr/local/etc/darkfactory/agentvm.pf.conf
+install -o root -g wheel -m 644 "$HERE/agentvm.sb" /usr/local/etc/darkfactory/agentvm.sb
+install -o root -g wheel -m 755 "$HERE/limactl-sandboxed.sh" /usr/local/libexec/darkfactory/agentvm-limactl
 install -o root -g wheel -m 755 "$HERE/pf-apply.sh" /usr/local/libexec/darkfactory/agentvm-pf-apply
 install -o root -g wheel -m 755 "$HERE/pf-status.sh" /usr/local/libexec/darkfactory/agentvm-pf-status
 
@@ -86,7 +109,6 @@ install -o root -g wheel -m 644 "$HERE/com.darkfactory.agentvm-pf.plist" "$PLIST
 launchctl bootstrap system "$PLIST"
 sleep 2
 
-rm -f /etc/sudoers.d/darkfactory-agentvm  # re-run: no grant while the tree changes owner
 echo "4/5 move the VMs to $VM_HOME/.lima (disks keep the guest logins)"
 install -d -o "$VM_USER" -g "$VM_USER" -m 700 "$VM_HOME/.lima/_config"
 for f in user user.pub; do
@@ -111,7 +133,7 @@ YAML
 done
 safe_chown "$VM_USER:$VM_USER" "$VM_HOME/.lima"
 
-echo "5/5 sudoers: $OWNER may run limactl as $VM_USER and read the filter state"
+echo "5/5 sudoers: $OWNER may run the sandboxed limactl as $VM_USER and read the filter state"
 tmp=$(mktemp)
 sed "s/@OWNER@/$OWNER/" "$HERE/sudoers.in" > "$tmp"
 visudo -cf "$tmp" >/dev/null
@@ -121,4 +143,5 @@ rm -f "$tmp"
 
 echo
 /usr/local/libexec/darkfactory/agentvm-pf-status >/dev/null && echo "filter active" || { echo "filter NOT active" >&2; exit 1; }
-echo "Start a VM with: sudo -u $VM_USER -H $LIMACTL start claude-agent"
+echo "Start a VM with: sudo -u $VM_USER -H /usr/local/libexec/darkfactory/agentvm-limactl start claude-agent"
+echo "Then, as $OWNER, take root away from the guests: scripts/agentvm/guest-root.sh lock $VMS"

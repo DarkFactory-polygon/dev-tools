@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -458,6 +459,72 @@ def test_no_vm_is_touched_without_the_host_filter(
     task.write_text("x")
     argv = ["run-task", "--vm", "claude-agent", "--repo", "r", "--task-file", str(task)]
     assert b.main([*argv, "--title", "t"]) == b.EXIT_REFUSED
+
+
+@pytest.mark.parametrize(
+    ("code", "stdout", "locked"),
+    [(0, b"locked\n", True), (1, b"", False), (0, b"", False)],
+)
+def test_guest_root_locked_needs_the_guests_answer(
+    monkeypatch: pytest.MonkeyPatch, code: int, stdout: bytes, locked: bool
+) -> None:
+    def fake(cmd: list[str], *_: Any) -> subprocess.CompletedProcess[bytes]:
+        assert tuple(cmd[: len(b.LIMACTL)]) == b.LIMACTL
+        return subprocess.CompletedProcess(cmd, code, stdout, b"")
+
+    monkeypatch.setattr(b, "run_capped", fake)
+    assert b.guest_root_locked("claude-agent") is locked
+
+
+@pytest.mark.parametrize(
+    ("script", "message"),
+    [
+        ("yes", "over"),
+        ("sleep 8", "timed out"),
+        ("exec >&- 2>&-; sleep 8", "timed out"),
+    ],
+)
+def test_a_child_that_may_not_be_killed_does_not_hold_the_broker(
+    monkeypatch: pytest.MonkeyPatch, script: str, message: str
+) -> None:
+    """limactl runs under sudo: the owner's SIGKILL to it is EPERM."""
+
+    def eperm(*_: Any) -> None:
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(b.os, "killpg", eperm)
+    began = time.monotonic()
+    with pytest.raises(b.BrokerError, match=message):
+        b.run_capped(["sh", "-c", script], b"x" * 200_000, 1, 4096)
+    assert time.monotonic() - began < 5
+
+
+@pytest.mark.parametrize("script", ["yes", "sleep 5"])
+def test_a_flooding_or_silent_guest_is_not_locked(
+    monkeypatch: pytest.MonkeyPatch, script: str
+) -> None:
+    real = b.run_capped
+    monkeypatch.setattr(
+        b, "run_capped", lambda *_: real(["sh", "-c", script], b"", 1, 4096)
+    )
+    assert b.guest_root_locked("claude-agent") is False
+
+
+def test_no_task_runs_in_a_vm_with_guest_root(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A VM left unlocked after maintenance is refused before the broker starts."""
+    monkeypatch.setattr(b, "load_map", lambda _: {})
+    monkeypatch.setattr(b, "host_filter_active", lambda: True)
+    monkeypatch.setattr(b, "vm_running", lambda _: True)
+    monkeypatch.setattr(b, "guest_root_locked", lambda _: False)
+    task = tmp_path / "t.md"
+    task.write_text("x")
+    argv = ["run-task", "--vm", "claude-agent", "--repo", "r", "--task-file", str(task)]
+    assert b.main([*argv, "--title", "t"]) == b.EXIT_REFUSED
+    assert "guest root" in capsys.readouterr().err
 
 
 def _opened(world: World) -> tuple[str, str]:
