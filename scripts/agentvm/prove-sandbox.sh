@@ -60,6 +60,13 @@ mkdir dir; echo x > dir/f; git add dir/f; rm dir/f; rmdir dir
 out=$(mktemp -d "$HOME/work/out-XXXXXX"); echo secret > "$out/f"; ln -s "$out" dir
 check "a linked directory brings nothing in" 0    sh -c "test ! -e dir/f"
 rm -f dir "$out/f"; rmdir "$out"
+nl=$(printf "d\nx"); nl=${nl%x}   # a directory name that ends in a newline
+mkdir "$nl"; echo x > "${nl}/f"; git add "${nl}/f"; rm "${nl}/f"; rmdir "$nl"
+mkdir "$ws.out"; echo secret > "$ws.out/f"; ln -s "$ws.out" "$nl"
+check "nor does one with a newline in its name" 0 sh -c "! cat d*/f"
+rm -f "$nl" "$ws.out/f"; rmdir "$ws.out"
+printf "#!/bin/sh\n" > run.sh; chmod 755 run.sh; ln -s tracked.txt link
+check "modes and links are kept"             0    sh -c "test -x run.sh && test -L link"
 git config core.worktree "$HOME"
 check "git settings cannot move the tree"    0    sh -c "test -f tracked.txt && test ! -e work"
 git config --unset core.worktree

@@ -154,6 +154,15 @@ branch, no tags, no refs outside `refs/heads/<branch>`) before pushing.
 - Nothing the agent can write steers what `sandbox-run` does in the VM itself:
   podman gets a clean environment and a root-owned empty home, the image is run
   by an id that root recorded, and the tree is found by path, not by git config.
+- The author model writes and reads only inside its task directory, and not in
+  `.git` or `.claude`: `acceptEdits` gives exactly that, so no bare `Read`,
+  `Edit` or `Write` is allowed, and no rule for `git diff` or `git log`, which
+  take `--output=<file>`. Settings and hooks in the repository are not loaded
+  (`--setting-sources user`). **[measured]** 2026-12-22, Claude Code 2.1.352:
+  nine attempts refused, the normal work done.
+- Collecting the result trusts only objects and refs: `.git/config`, hooks,
+  `info/` and the index are replaced before the first git call. The broker's
+  suite then runs on exactly the returned head.
 - The broker compares the installed sandbox files with the checkout's before
   each task and refuses (exit 2) a VM where they differ. This finds an outdated
   VM, not a hostile one: the guest reports its own files.

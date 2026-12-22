@@ -697,7 +697,14 @@ def _record(world: World, step: str) -> dict[str, Any]:
 def test_the_only_way_to_run_code_is_the_sandbox() -> None:
     """Broker spec §8: no interpreter runs as `agent`, next to its login."""
     bash = [t for t in b.GUEST_TOOLS.split(",") if t.startswith("Bash")]
-    assert [t for t in bash if not t.startswith("Bash(git ")] == ["Bash(sandbox-run:*)"]
+    assert bash == ["Bash(git add:*)", "Bash(git commit:*)", "Bash(sandbox-run:*)"]
+
+
+def test_no_tool_is_open_for_every_path() -> None:
+    """A bare tool name, or `git diff --output`, writes anywhere as `agent`."""
+    tools = set(b.GUEST_TOOLS.split(","))
+    assert tools.isdisjoint({"Read", "Edit", "Write", "NotebookEdit", "Bash"})
+    assert not [t for t in tools if t.startswith(("Bash(git diff", "Bash(git log"))]
 
 
 def test_suite_runs_on_the_returned_head_and_is_logged(world: World) -> None:
@@ -787,3 +794,84 @@ def test_a_moved_work_tree_does_not_hide_changes(world: World) -> None:
     (ws / "README.md").write_text("not committed\n")
     done = guest.run(b.GUEST_COLLECT, ["t1", "master", world.base_sha], None, 60)
     assert done.returncode == 11
+
+
+def _task_repo(world: World) -> Path:
+    ws = world.home / "work" / "t1"
+    _git("clone", "-q", str(world.origin), str(ws), cwd=world.tmp)
+    _git("config", "user.name", "x", cwd=ws)
+    _git("config", "user.email", "x@x", cwd=ws)
+    (ws / "README.md").write_text("changed\n")
+    _git("commit", "-q", "-am", "docs: change", cwd=ws)
+    return ws
+
+
+def _collect(world: World) -> subprocess.CompletedProcess[bytes]:
+    guest = LocalGuest(world.home, "commit")
+    return guest.run(b.GUEST_COLLECT, ["t1", "master", world.base_sha], None, 60)
+
+
+def test_collecting_runs_no_program_from_the_agents_git_settings(world: World) -> None:
+    ws = _task_repo(world)
+    ran = world.tmp / "ran"
+    for key in ("filter.x.clean", "filter.x.smudge", "core.fsmonitor"):
+        _git("config", key, f"touch {ran}; cat", cwd=ws)
+    (ws / ".git/info/attributes").write_text("* filter=x\n")
+    os.utime(ws / "README.md", (1, 1))
+    assert _collect(world).returncode == 0
+    assert not ran.exists()
+
+
+def test_a_change_hidden_in_the_index_is_found(world: World) -> None:
+    ws = _task_repo(world)
+    _git("update-index", "--assume-unchanged", "README.md", cwd=ws)
+    (ws / "README.md").write_text("hidden\n")
+    assert _collect(world).returncode == 11
+
+
+def test_a_file_hidden_by_a_private_exclude_is_found(world: World) -> None:
+    ws = _task_repo(world)
+    (ws / ".git/info/exclude").write_text("hidden.txt\n")
+    (ws / "hidden.txt").write_text("x\n")
+    assert _collect(world).returncode == 11
+
+
+def test_a_repository_of_another_directory_is_refused(world: World) -> None:
+    ws = _task_repo(world)
+    (ws / ".git").rename(world.tmp / "moved.git")
+    (ws / ".git").symlink_to(world.tmp / "moved.git")
+    assert _collect(world).returncode == 13
+
+
+def test_the_suite_sees_only_the_returned_head(world: World) -> None:
+    ws = _task_repo(world)
+    (ws / ".gitignore").write_text("conftest.py\n")
+    _git("add", "-A", cwd=ws)
+    _git("commit", "-q", "-m", "chore: ignore", cwd=ws)
+    (ws / "conftest.py").write_text("ignored, so never returned\n")
+    assert _collect(world).returncode == 0
+    guest = LocalGuest(world.home, "commit")
+    assert guest.run(b.GUEST_TESTS, ["t1"], None, 60).returncode == 0
+    assert not (ws / "conftest.py").exists()
+
+
+def test_a_nested_repository_is_refused_before_git_enters_it(world: World) -> None:
+    ws = _task_repo(world)
+    ran = world.tmp / "ran"
+    _git("clone", "-q", str(world.origin), "nested", cwd=ws)
+    _git("add", "nested", cwd=ws)
+    _git("commit", "-q", "-m", "feat: nested", cwd=ws)
+    _git("config", "core.fsmonitor", f"touch {ran}; false", cwd=ws / "nested")
+    assert _collect(world).returncode == 14
+    assert not ran.exists()
+
+
+def test_a_replaced_commit_does_not_change_what_is_checked(world: World) -> None:
+    ws = _task_repo(world)
+    head = _git("rev-parse", "HEAD", cwd=ws).strip()
+    (ws / "README.md").write_text("shown instead\n")
+    _git("commit", "-q", "-am", "docs: other", cwd=ws)
+    other = _git("rev-parse", "HEAD", cwd=ws).strip()
+    _git("update-ref", "refs/heads/master", head, cwd=ws)
+    _git("replace", head, other, cwd=ws)
+    assert _collect(world).returncode == 11

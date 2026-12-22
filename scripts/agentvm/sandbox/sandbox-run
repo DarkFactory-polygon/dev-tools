@@ -51,15 +51,48 @@ exec 9> "$HOME/work/.sandbox.lock"
 flock -w "$LIMIT_S" 9 \
     || { echo "sandbox-run: another run holds the sandbox" >&2; exit 125; }
 
-tree() {  # the files as they are now; a deleted tracked file is simply absent
-    git --git-dir="$top/.git" --work-tree="$top" -c core.fsmonitor=false ls-files -z --cached --others --exclude-standard \
-        | while IFS= read -r -d '' f; do
-            # A directory swapped for a link would lead out of the tree.
-            [ "$(realpath -m -- "$top/$(dirname -- "$f")")" \
-                = "$(realpath -ms -- "$top/$(dirname -- "$f")")" ] || continue
-            if [ -e "$f" ] || [ -L "$f" ]; then printf '%s\0' "$f"; fi
-        done | sort -zu \
-        | tar --create --null --no-recursion --files-from=- --file=-
+# The files as they are now, as a tar. Each directory is opened from its parent
+# without following links, so a directory swapped for a link, before or during
+# the copy, brings nothing in. A deleted tracked file is simply absent.
+# -I: no module of the work tree is imported (this runs next to the login).
+TREE='
+import os, stat, sys, tarfile
+def add(tar, root, name):
+    *parents, last = name.split(b"/")
+    fd = os.dup(root)
+    try:
+        for part in parents:
+            up, fd = fd, os.open(part, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(up)
+        info = tarfile.TarInfo(os.fsdecode(name))
+        mode = os.stat(last, dir_fd=fd, follow_symlinks=False).st_mode
+        if stat.S_ISLNK(mode):
+            info.type = tarfile.SYMTYPE
+            info.linkname = os.fsdecode(os.readlink(last, dir_fd=fd))
+            tar.addfile(info)
+        elif stat.S_ISREG(mode):
+            flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+            with open(os.open(last, flags, dir_fd=fd), "rb") as src:
+                found = os.fstat(src.fileno())
+                info.size, info.mode = found.st_size, found.st_mode & 0o777
+                info.mtime = int(found.st_mtime)
+                tar.addfile(info, src)
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    except OSError as err:
+        if err.errno != 40:  # ELOOP: a link where a directory or file was
+            raise
+    finally:
+        os.close(fd)
+root = os.open(sys.argv[1], os.O_DIRECTORY)
+with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
+    for name in sorted(set(sys.stdin.buffer.read().split(b"\0")) - {b""}):
+        add(tar, root, name)
+'
+tree() {
+    git --git-dir="$top/.git" --work-tree="$top" -c core.fsmonitor=false \
+        ls-files -z --cached --others --exclude-standard \
+        | python3 -I -c "$TREE" "$top"
 }
 # Runs inside: unpack, make it a repository again, start the command.
 # shellcheck disable=SC2016  # expanded in the container
