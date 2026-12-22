@@ -136,6 +136,27 @@ branch, no tags, no refs outside `refs/heads/<branch>`) before pushing.
   code's tests never run as the `agent` user; they run in a disposable
   container inside the VM with no access to `~agent`. Needed from day one,
   not later.
+- The same holds for the author's own code (since 2026-12-22). The author may
+  run code only with `sandbox-run <command>`; no interpreter is in its allowed
+  tools. `sandbox-run` (root-owned in the VM, source
+  `scripts/agentvm/sandbox/`) copies the work tree through a pipe into a
+  throwaway rootless podman container: no mounted directory of the VM, no
+  network, no capability, a read-only root, a subordinate uid, 2 GB, 2 CPUs,
+  512 processes, 600 s.
+- Dependencies are fetched before the agent starts, by `sandbox-deps`: the only
+  container with a network. It gets the tree of the merged base from the host,
+  in a fix round too, never the agent's branch. So a card that adds a
+  dependency cannot test with it; the required build still does.
+- After the agent, the broker runs `uv run pytest -q` in the same sandbox on the
+  returned head and logs the result (`tests`), next to the author's own runs
+  (`author-runs`, from a file the agent could write). A red suite does not stop
+  the pull request: the required build decides.
+- Nothing the agent can write steers what `sandbox-run` does in the VM itself:
+  podman gets a clean environment and a root-owned empty home, the image is run
+  by an id that root recorded, and the tree is found by path, not by git config.
+- The broker compares the installed sandbox files with the checkout's before
+  each task and refuses (exit 2) a VM where they differ. This finds an outdated
+  VM, not a hostile one: the guest reports its own files.
 - Golden image without any token; one long-lived VM per agent; a fresh
   workspace per task.
 

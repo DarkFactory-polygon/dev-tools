@@ -100,6 +100,26 @@ scripts/agentvm/guest-root.sh unlock claude-agent
 `lock` and `unlock` restart the VM and leave it stopped. `status` reads a running VM. The
 broker refuses with exit 2 (`guest root of <vm> is not locked`) while a VM is unlocked.
 
+## Test sandbox of the author VM
+
+The author runs code only in a throwaway container (`sandbox-run`; broker spec
+section 8). Install it once, and again after a change in `scripts/agentvm/sandbox/`.
+The script unlocks the guest root, installs podman and the image, and locks it again:
+
+```bash
+scripts/agentvm/install-sandbox.sh claude-agent
+```
+
+It leaves the VM stopped. To check the isolation, start the VM and run the proof. Every
+line must say PASS:
+
+```bash
+scripts/agentvm/prove-sandbox.sh claude-agent
+```
+
+Without the sandbox the broker refuses each task of that VM with exit 2 and names the
+install script.
+
 ## Daily use
 
 ```bash

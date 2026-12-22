@@ -1,0 +1,31 @@
+#!/bin/bash -p
+# sandbox-deps <task id> < base.tar: fetch the dependencies of the base branch
+# into the volume df-deps-<task id> for `sandbox-run`. Installed next to it.
+#
+# This is the only container with a network, so it gets the tree of the base
+# branch from the host, never the agent's branch: an agent that adds a dependency
+# cannot have it downloaded and run here. No directory of the VM is mounted.
+set -uo pipefail
+PATH=/usr/local/bin:/usr/bin:/bin
+export PATH
+SHARE=/usr/local/share/df-sandbox
+[ $# -eq 1 ] || { sed -n '2,3p' "$0" >&2; exit 2; }
+# podman without anything the agent could write: its own environment, and a
+# root-owned empty HOME, so that no containers.conf, mounts.conf or storage.conf
+# of `agent` can add a mount or a runtime.
+pod() {
+    env -i PATH="$PATH" HOME="$SHARE/home" XDG_CONFIG_HOME="$SHARE/home/.config" \
+        XDG_DATA_HOME="$HOME/.local/share" XDG_RUNTIME_DIR="/run/user/$(id -u)" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus" podman "$@"
+}
+IMAGE=$(cat "$SHARE/image-id") || exit 1
+pod volume create "df-deps-$1" > /dev/null || exit 1
+# shellcheck disable=SC2016  # expanded in the container
+pod run --rm -i --pull=never --read-only --cap-drop=all \
+    --security-opt=no-new-privileges --user 1000:1000 --http-proxy=false \
+    --memory=2g --memory-swap=2g --cpus=2 --pids-limit=512 \
+    --tmpfs /tmp:rw,exec,size=1g,mode=1777 --timeout 600 \
+    -v "df-deps-$1:/deps:U" "$IMAGE" sh -c \
+    'set -e; mkdir -p /tmp/repo /tmp/home; cd /tmp/repo; tar -xf -
+     [ -f uv.lock ] || { echo "no uv.lock"; exit 0; }
+     uv sync --frozen' 2>&1
