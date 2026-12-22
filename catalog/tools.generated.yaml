@@ -150,6 +150,14 @@ tools:
   source: governance/task_bridge.py
   impl: uv run --frozen --group governance python -m governance.task_bridge $(ARGS)
   source_authority_root: false
+- id: devtools:make:bell-metrics
+  repo: devtools
+  kind: make
+  invoke: make bell-metrics
+  summary: is the bell ready for a pilot in one more repo (SINCE=DFY-N restarts the sample)
+  source: bell_metrics.py
+  impl: uv run --frozen python ./bell_metrics.py $(if $(SINCE),--since $(SINCE))
+  source_authority_root: false
 - id: devtools:make:bootstrap
   repo: devtools
   kind: make

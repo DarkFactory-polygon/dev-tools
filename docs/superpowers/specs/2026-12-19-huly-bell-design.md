@@ -209,3 +209,38 @@ diff, so it can steer the author (prompt injection within the same trust
 zone); it grants no capability the author VM does not already have, and the
 re-review and the guard still stand between it and master. The guard still checks that the approval is a
 verdict on the current head.
+
+## 12. Journal and readiness
+
+The state file keeps one attempt per card, so a retry used to erase the one
+before it. The bell now also appends to
+`~/.local/state/darkfactory/bell/events.jsonl`: one record per claim and per
+step, with the exit code, the new state, the seconds and a reason slug. It is
+never rewritten, and a failed write stops no card.
+
+`make bell-metrics` joins it with the broker log and the card labels, and says
+whether the bell may be tried in one more repository. It writes nothing.
+Limits, set by the owner on 2026-12-22, over the last 10 ended code cards:
+
+| Limit | Value |
+|---|---|
+| False approve | 0 |
+| Without an unplanned human | at least 7 |
+| False block | at most 2 |
+| Infrastructure failures | at most 1 |
+
+- **Sample.** It starts with the journal; DFY-34..38 are the baseline from
+  before the fixes. `SINCE=DFY-N` starts it later, after another fix. A card
+  reviewed as prose only is not a code card. A card that failed before any
+  review is.
+- **Owner's marks.** Labels on the card: `evaluated` on every card the owner has
+  checked, plus `false-approve` or `false-block` where the review was wrong. A
+  card without `evaluated` keeps the verdict at `INSUFFICIENT DATA`.
+- **Planned human:** a protected path, the merge after a fix round, no merge
+  grant. Everything else that needs a person is unplanned, a retry included.
+- **Infrastructure failure:** a step that ended without an answer of the agent
+  or the reviewer. The same step failing on tick after tick is one failure.
+- **Verdicts:** `NOT READY` as soon as a limit is broken, `INSUFFICIENT DATA`
+  until ten cards are evaluated, then `READY FOR PILOT`. The last one allows a
+  pilot where a human merges, not automatic merges.
+- The broker does not record what a review costs: `N/A`, never zero.

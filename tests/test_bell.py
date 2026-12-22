@@ -327,3 +327,76 @@ def test_vm_start_hanging_twice_is_a_bell_error(
     with pytest.raises(bl.BellError, match="did not start"):
         bl.LimaVms().ensure("claude-agent")
     assert stops == 2, "a VM left half-started is force-stopped"
+
+
+# --- the journal --------------------------------------------------------------
+
+
+def _events(tmp_path: Path) -> list[dict[str, Any]]:
+    text = (tmp_path / bl.EVENTS).read_text()
+    return [json.loads(line) for line in text.splitlines()]
+
+
+def test_journal_has_every_step_of_a_card(tmp_path: Path) -> None:
+    tracker, run = FakeTracker([_row()]), FakeRun(tmp_path / "log.jsonl")
+    _bell(tmp_path, tracker, run, merge=True).tick()
+    events = _events(tmp_path)
+    assert [(e["step"], e.get("state"), e.get("exit")) for e in events] == [
+        ("claim", None, None),
+        ("author", "authored", 0),
+        ("review", "reviewed", 0),
+        ("merge", "merged", 0),
+    ]
+    assert {(e["card"], e["repo"], e["attempt"]) for e in events} == {
+        ("DFY-7", "kit", 1)
+    }
+
+
+@pytest.mark.parametrize(
+    ("codes", "merge", "why"),
+    [
+        ({}, False, "no-merge-grant"),
+        ({"merge": 3}, True, "human-merge"),
+        ({"review": 6}, True, "review-budget"),
+        ({"review": 1}, True, "changes-requested"),
+    ],
+)
+def test_journal_says_why_the_owner_is_needed(
+    tmp_path: Path, codes: dict[str, int], merge: bool, why: str
+) -> None:
+    run = FakeRun(tmp_path / "log.jsonl", **codes)
+    _bell(tmp_path, FakeTracker([_row()]), run, merge=merge).tick()
+    assert (_events(tmp_path)[-1]["state"], _events(tmp_path)[-1]["why"]) == (
+        "owner", why,
+    )  # fmt: skip
+
+
+def test_journal_keeps_the_first_attempt_of_a_retried_card(tmp_path: Path) -> None:
+    tracker = FakeTracker([_row()])
+    _bell(tmp_path, tracker, FakeRun(tmp_path / "log.jsonl", author=4)).tick()
+    _bell(tmp_path, tracker, FakeRun(tmp_path / "log.jsonl")).tick()
+    claims = [e["attempt"] for e in _events(tmp_path) if e["step"] == "claim"]
+    assert claims == [1, 2]
+    failed = [e for e in _events(tmp_path) if e.get("state") == "failed"]
+    assert [(e["attempt"], e["exit"]) for e in failed] == [(1, 4)]
+
+
+def test_journal_records_a_vm_that_did_not_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def down(self: FakeVms, vm: str) -> bool:
+        raise bl.BellError(f"VM {vm} did not start")
+
+    monkeypatch.setattr(FakeVms, "ensure", down)
+    with pytest.raises(bl.BellError):
+        _bell(tmp_path, FakeTracker([_row()]), FakeRun(tmp_path / "log.jsonl")).tick()
+    last = _events(tmp_path)[-1]
+    assert (last["step"], last["exit"], last["why"]) == ("author", None, "bell-error")
+
+
+def test_a_journal_that_cannot_be_written_stops_no_card(tmp_path: Path) -> None:
+    (tmp_path / bl.EVENTS).mkdir()
+    run = FakeRun(tmp_path / "log.jsonl")
+    report = _bell(tmp_path, FakeTracker([_row()]), run, merge=True).tick()
+    assert _state(tmp_path)["DFY-7"]["state"] == "merged"
+    assert any("journal not written" in line for line in report)

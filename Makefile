@@ -20,7 +20,7 @@ DFL_FAILURES ?= $(XDG_STATE_HOME)/darkfactory/failures
 MANIFEST ?= $(CURDIR)/release-manifest.toml
 
 .DEFAULT_GOAL := help
-.PHONY: help catalog catalog-check catalog-render status fetch pull dirty branches bootstrap drift graph-drift plan-check plan-check-selftest findings-check findings-collect findings-metrics df-eval todo-context todo-work plan-check-fixture inbox issues morning evening snapshot fleet-report today salvage config-policy install arch-freshness arch-freshness-read behaviour-run spec-loop behaviour-console behaviour-tasks brief-propose brief-approve accept-pr preflight edge-check selfcheck selfcheck-dogfood criteria-close sandbox-admit act-barrier
+.PHONY: help catalog catalog-check catalog-render status fetch pull dirty branches bootstrap drift graph-drift plan-check plan-check-selftest findings-check findings-collect findings-metrics bell-metrics df-eval todo-context todo-work plan-check-fixture inbox issues morning evening snapshot fleet-report today salvage config-policy install arch-freshness arch-freshness-read behaviour-run spec-loop behaviour-console behaviour-tasks brief-propose brief-approve accept-pr preflight edge-check selfcheck selfcheck-dogfood criteria-close sandbox-admit act-barrier
 
 help:
 	@echo "Targets:"
@@ -36,6 +36,7 @@ help:
 	@echo "  make findings-check — vault findings against finding/v1 (VAULT=/path, BASE=<ref> to check a PR)"
 	@echo "  make findings-collect — machine signals -> vault findings (VAULT=/path; ARGS=--pr opens one PR)"
 	@echo "  make findings-metrics — monthly metrics -> vault runs/metrics/YYYY-MM.md (MONTH=YYYY-MM; ARGS=--pr)"
+	@echo "  make bell-metrics — is the bell ready for a pilot in one more repo (SINCE=DFY-N restarts the sample)"
 	@echo "  make catalog     — regenerate catalog/tools.generated.yaml, the agent-readable tool catalog (WORKSPACE=/path)"
 	@echo "  make catalog-check — drift between the code and the tool catalog + overlay contracts (WORKSPACE=/path; ARGS='--repo devtools=.' for one repo)"
 	@echo "  make catalog-render — the merged tool catalog as markdown (ARGS='--out FILE'; the vault page catalog/tools.md)"
@@ -88,6 +89,7 @@ plan-check:  ; @uv run --frozen python ./check-plan-fields.py --root $(WORKSPACE
 plan-check-selftest: ; @uv run --frozen python ./check-plan-fields.py --selftest
 findings-check: ; @uv run --frozen python -m findings.check --vault $(VAULT) $(if $(BASE),--base $(BASE))
 findings-metrics: ; @uv run --frozen python -m findings.metrics --vault $(VAULT) --month $(or $(MONTH),$(shell date -u +%Y-%m)) --workspace $(WORKSPACE) --runs-root out/governance-runs $(ARGS)
+bell-metrics: ; @uv run --frozen python ./bell_metrics.py $(if $(SINCE),--since $(SINCE))
 df-eval: ; @uv run --frozen --group governance python -m evals $(ARGS)
 catalog: ; @uv run --frozen python -m catalog generate --workspace $(WORKSPACE) --manifest $(MANIFEST) $(ARGS)
 catalog-check: ; @uv run --frozen python -m catalog check $(if $(ARGS),,--workspace $(WORKSPACE) --manifest $(MANIFEST)) $(ARGS)
