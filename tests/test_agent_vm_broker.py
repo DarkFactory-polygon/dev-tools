@@ -198,6 +198,36 @@ def test_task_becomes_a_pushed_branch_and_a_pull_request(world: World) -> None:
     assert not any((world.home / "work").iterdir())
 
 
+def _agent_prompt(world: World) -> str:
+    """What the author agent in the guest read on stdin."""
+    return (world.home / "prompt.txt").read_text()
+
+
+def test_the_author_gets_the_title_and_the_description(world: World) -> None:
+    """DFY-37: the path was only in the title, the agent never saw it, and the
+    script landed at the repository root."""
+    broker, _ = world.broker()
+    task = world.task()
+    task.title = "DFY-37: feat: add scripts/count_briefs.py"
+    task.text = "Add a script that counts brief files. {no} braces are special."
+    broker.run(task)
+    prompt = _agent_prompt(world)
+    assert f"Title: {task.title}\n" in prompt
+    assert prompt.index(task.title) < prompt.index(task.text)
+
+
+def test_the_author_gets_the_title_in_a_fix_round_too(world: World) -> None:
+    _opened(world)
+    broker, _ = world.broker()
+    task = world.task()
+    task.title = "DFY-37: feat: add scripts/count_briefs.py"
+    task.text = "Fix what the review asks for."
+    broker.rework(task, 9)
+    prompt = _agent_prompt(world)
+    assert task.title in prompt
+    assert task.text in prompt
+
+
 def test_guest_never_sees_the_token_or_the_forge(world: World) -> None:
     broker, guest = world.broker()
     broker.run(world.task())

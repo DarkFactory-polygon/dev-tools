@@ -12,7 +12,8 @@
 # Facts file (REVIEW_OFFLINE_FACTS), written by the broker:
 #   {"slug": "<project path>", "pr": <number>, "base": "<base branch>",
 #    "head": "<head sha>", "head_ref": "<ref of the head in origin>",
-#    "state": "OPEN", "login": "<account>", "reviews": [ ...past verdicts in
+#    "state": "OPEN", "login": "<account>",
+#    "title": "<pull request title>", "description": "<its text>", "reviews": [ ...past verdicts in
 #    the shape forge_past_reviews returns... ]}
 # The clone's origin is the bundle; nothing here talks to a network.
 #
@@ -86,6 +87,13 @@ forge_fetch_head() {
 # F4. Past verdicts, as the broker read them.
 forge_past_reviews() {
     jq -e '.reviews | if type == "array" then . else error("no reviews") end' \
+        "$REVIEW_OFFLINE_FACTS"
+}
+
+# F6. The task, as the broker read it.
+forge_pr_task() {
+    jq -e 'if (.title | type) == "string" and (.description | type) == "string"
+        then {title, description} else error("no task in the facts") end' \
         "$REVIEW_OFFLINE_FACTS"
 }
 

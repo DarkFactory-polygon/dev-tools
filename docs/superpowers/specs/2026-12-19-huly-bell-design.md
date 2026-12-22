@@ -98,9 +98,16 @@ file, with argv lists (no shell):
 1. **Author:** `agent_vm_broker.py run-task --vm <author_vm> --repo <repo>
    --task-file <tmp> --title "<DFY-n>: <title without marker>"`. The PR
    number is read from the broker log (`step == "done"`, `pr`), matched by
-   the task id the broker prints.
+   the task id the broker prints. The agent's prompt carries the title and
+   the description (since 2026-12-22: DFY-37 named the file path only in the
+   title, the agent never saw it and the file landed at the root).
 2. **Review:** `agent_vm_broker.py review --vm <review_vm> --repo <repo>
-   --pr <N>`. Exit codes are `review-pr.sh`'s.
+   --pr <N>`. Exit codes are `review-pr.sh`'s. The reviewer gets the pull
+   request's title and description, which are the card's, as untrusted text
+   appended to the trusted prompt; the fix round's targeted re-review gets
+   them too. They are part of the review fingerprint, so an edit of either
+   between the model run and the publication refuses the publication. A
+   prose-only pull request still gets no model and so no such check.
 3. **Merge:** `scripts/forge/onedev-merge.sh <repo> <N> --squash
    --delete-branch --expect-head <reviewed head>` with
    `MERGE_ONEDEV_ENV` = the author VM's `onedev_env` from the broker map.
@@ -116,8 +123,8 @@ file, with argv lists (no shell):
   through the huly-mcp launcher (`~/.config/huly/huly-mcp.sh`, as
   doorbell does), OneDev only through the broker and `onedev-merge.sh`,
   which parse the env files named in the broker map.
-- Nothing from a card reaches the guests except the description, and
-  nothing reaches a host shell.
+- Nothing from a card reaches the guests except the title and the
+  description, and nothing reaches a host shell.
 - The broker's own refusals hold: it runs only if the host pf filter is
   active (`agentvm-pf-status`), the author VM may not publish reviews and
   the review VM may not push.
@@ -183,8 +190,8 @@ that and no more:
    the pull request as the author VM's account and refuses unless it is
    open, targets the base, sits on an `agent/...` branch and was submitted by
    that same account. The guest gets a bundle of that branch at its head
-   and the task text: the original card description plus the verdict,
-   marked as untrusted model text. The broker takes back only commits on top
+   and the task text: the card title, the original description and the
+   verdict, marked as untrusted model text. The broker takes back only commits on top
    of that head (the §7 checks with the old head as the base) and pushes
    them as a plain, fast-forward push to the same branch. No new pull
    request. No new commit: card to the owner.

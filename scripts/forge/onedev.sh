@@ -63,6 +63,12 @@ forge_pr_facts() {
         '.targetBranch + " " + $head + " " + .status'
 }
 
+# F6. What the author was asked to do, as {title, description}: the broker
+# opens the pull request with the card's title and description.
+forge_pr_task() {
+    od_pr | jq -e '{title: (.title | strings), description: (.description // "")}'
+}
+
 # F4. Past verdicts of the reviewing account in the shape the driver reads
 # from GitHub: one JSON array of {user: {login}, state, body, commit_id}.
 forge_past_reviews() {
