@@ -17,8 +17,11 @@ VMS = ("claude-agent", "codex-agent")
 WRAPPER = "/usr/local/libexec/darkfactory/agentvm-limactl"
 STUBS = {
     "id": 'case "$*" in "-u _agentvm") echo 470;; *) echo 0;; esac',
-    "pgrep": "exit 1",
-    "pkill": "exit 1",
+    # $AGENTS: macOS's own processes of the user; $VM: a hostagent.
+    "pgrep": 'case "$*" in *" -f "*) [ -e "$VM" ];; *) [ -e "$AGENTS" ];; esac',
+    "pkill": 'rm -f "$AGENTS"',
+    "chflags": "exit 0",  # macOS only; CI runs these tests on Linux
+    "chmod": "exit 0",
     "launchctl": 'echo "launchctl $*" >> "$CALLS"',
     "pfctl": 'echo "pfctl $*" >> "$CALLS"',
     "dscl": (
@@ -85,6 +88,8 @@ class Host:
             "SUDO_USER": "owner",
             "OWNER_HOME": str(self.owner),
             "CALLS": str(self.calls),
+            "AGENTS": str(self.root / "agents"),
+            "VM": str(self.root / "vm"),
         }
         return subprocess.run(
             ["sh", str(script), *args],
@@ -112,6 +117,25 @@ def test_uninstall_restores_the_vms_and_leaves_nothing(host: Host) -> None:
     calls = host.calls.read_text()
     assert "pfctl -q -a com.apple/250.DarkFactoryAgentVM -F all" in calls
     assert "dscl . -delete /Users/_agentvm" in calls
+
+
+def test_macos_agents_of_the_user_are_not_running_vms(host: Host) -> None:
+    """cfprefsd, lsd and secd outlive the VMs; live, uninstall refused over them."""
+    (host.root / "agents").touch()
+    done = host.uninstall("--restore-vms")
+    assert done.returncode == 0, done.stderr
+    assert not (host.root / "agents").exists()
+    assert (host.owner / ".lima/claude-agent/disk").exists()
+
+
+def test_a_running_vm_stops_uninstall_before_any_change(host: Host) -> None:
+    (host.root / "vm").touch()
+    (host.root / "agents").touch()
+    done = host.uninstall("--restore-vms")
+    assert done.returncode == 1
+    assert "nothing changed" in done.stderr
+    assert (host.root / "agents").exists()
+    assert all(p.exists() for p in host.installed())
 
 
 def test_uninstall_without_restore_keeps_the_vms(host: Host) -> None:
