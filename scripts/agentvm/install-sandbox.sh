@@ -40,9 +40,12 @@ rm -f "$s/image-id"   # no run until the new image is built
 install -o root -g root -m 644 "$d/Containerfile" "$s/"'
 # shellcheck disable=SC2016
 as_agent='set -eu; cd /
-export XDG_RUNTIME_DIR=/run/user/$(id -u)
-export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
-podman build -q -t localhost/df-sandbox /usr/local/share/df-sandbox'
+s=/usr/local/share/df-sandbox; r=/run/user/$(id -u)
+# As in sandbox-run: no podman setting and no cached layer of the agent.
+env -i PATH=/usr/bin:/bin HOME="$s/home" XDG_CONFIG_HOME="$s/home/.config" \
+    XDG_DATA_HOME="$HOME/.local/share" XDG_RUNTIME_DIR="$r" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=$r/bus" \
+    podman build -q --no-cache --pull=always -t localhost/df-sandbox /usr/local/share/df-sandbox'
 # The image by its id, in a file of root: a tag could be moved later.
 # shellcheck disable=SC2016
 pin='set -eu; id=$(cat); echo "$id" | grep -Eqx "[0-9a-f]{64}"

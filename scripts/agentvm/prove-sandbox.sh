@@ -56,6 +56,10 @@ if [ -e "$conf" ]; then echo "FAIL $conf exists: look at it, then remove it"; ba
     check "podman settings of agent are ignored" 0 sh -c "test ! -e /leak"
     rm -f "$conf/containers.conf" "$conf/mounts.conf"; rmdir "$conf"
 fi
+mkdir dir; echo x > dir/f; git add dir/f; rm dir/f; rmdir dir
+out=$(mktemp -d "$HOME/work/out-XXXXXX"); echo secret > "$out/f"; ln -s "$out" dir
+check "a linked directory brings nothing in" 0    sh -c "test ! -e dir/f"
+rm -f dir "$out/f"; rmdir "$out"
 git config core.worktree "$HOME"
 check "git settings cannot move the tree"    0    sh -c "test -f tracked.txt && test ! -e work"
 git config --unset core.worktree

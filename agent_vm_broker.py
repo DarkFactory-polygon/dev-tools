@@ -507,8 +507,12 @@ GUEST_COLLECT = r"""
 set -eu
 id="$1"; branch="$2"; base_sha="$3"
 ws="$HOME/work/$id"
-# The agent could have planted hooks or an fsmonitor in .git/config.
-git() { command git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+# The agent could have planted hooks, an fsmonitor or another work tree in
+# .git/config.
+git() {
+    command git --git-dir="$ws/.git" --work-tree="$ws" \
+        -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
+}
 [ "$(git -C "$ws" symbolic-ref --short HEAD)" = "$branch" ] || {
     echo "HEAD is not on $branch" >&2; exit 10; }
 [ -z "$(git -C "$ws" status --porcelain)" ] || {

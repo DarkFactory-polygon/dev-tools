@@ -774,3 +774,16 @@ def test_repository_without_a_lock_file_has_no_suite(world: World) -> None:
     broker, _ = world.broker()
     broker.run(world.task())
     assert _record(world, "tests")["skipped"] == "no uv.lock"
+
+
+def test_a_moved_work_tree_does_not_hide_changes(world: World) -> None:
+    """`core.worktree` is the agent's to set; the clean check must not follow it."""
+    guest = LocalGuest(world.home, "commit")
+    ws = world.home / "work" / "t1"
+    _git("clone", "-q", str(world.origin), str(ws), cwd=world.tmp)
+    elsewhere = world.tmp / "elsewhere"
+    _git("clone", "-q", str(world.origin), str(elsewhere), cwd=world.tmp)
+    _git("config", "core.worktree", str(elsewhere), cwd=ws)
+    (ws / "README.md").write_text("not committed\n")
+    done = guest.run(b.GUEST_COLLECT, ["t1", "master", world.base_sha], None, 60)
+    assert done.returncode == 11

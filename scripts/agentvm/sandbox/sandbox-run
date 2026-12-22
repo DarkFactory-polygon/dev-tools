@@ -54,6 +54,9 @@ flock -w "$LIMIT_S" 9 \
 tree() {  # the files as they are now; a deleted tracked file is simply absent
     git --git-dir="$top/.git" --work-tree="$top" -c core.fsmonitor=false ls-files -z --cached --others --exclude-standard \
         | while IFS= read -r -d '' f; do
+            # A directory swapped for a link would lead out of the tree.
+            [ "$(realpath -m -- "$top/$(dirname -- "$f")")" \
+                = "$(realpath -ms -- "$top/$(dirname -- "$f")")" ] || continue
             if [ -e "$f" ] || [ -L "$f" ]; then printf '%s\0' "$f"; fi
         done | sort -zu \
         | tar --create --null --no-recursion --files-from=- --file=-
