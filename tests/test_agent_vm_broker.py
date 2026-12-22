@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -473,6 +474,29 @@ def test_guest_root_locked_needs_the_guests_answer(
 
     monkeypatch.setattr(b, "run_capped", fake)
     assert b.guest_root_locked("claude-agent") is locked
+
+
+@pytest.mark.parametrize(
+    ("script", "message"),
+    [
+        ("yes", "over"),
+        ("sleep 8", "timed out"),
+        ("exec >&- 2>&-; sleep 8", "timed out"),
+    ],
+)
+def test_a_child_that_may_not_be_killed_does_not_hold_the_broker(
+    monkeypatch: pytest.MonkeyPatch, script: str, message: str
+) -> None:
+    """limactl runs under sudo: the owner's SIGKILL to it is EPERM."""
+
+    def eperm(*_: Any) -> None:
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(b.os, "killpg", eperm)
+    began = time.monotonic()
+    with pytest.raises(b.BrokerError, match=message):
+        b.run_capped(["sh", "-c", script], b"x" * 200_000, 1, 4096)
+    assert time.monotonic() - began < 5
 
 
 @pytest.mark.parametrize("script", ["yes", "sleep 5"])

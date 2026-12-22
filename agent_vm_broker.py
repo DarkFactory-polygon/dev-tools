@@ -336,8 +336,10 @@ def run_capped(
 ) -> subprocess.CompletedProcess[bytes]:
     """Run a command, reading at most `limit` bytes of stdout and of stderr.
 
-    The guest is untrusted: an output over the limit kills the command and
-    fails, instead of being buffered whole on the host first.
+    The guest is untrusted: an output over the limit or a timeout ends the call
+    with a refusal, even when the command itself cannot be killed. `limactl` runs
+    through sudo, and the owner may not signal root's sudo process (EPERM); such a
+    child is left behind and ends with its VM.
     """
     # A session of its own: `limactl shell` runs ssh as a child that keeps
     # the pipes open, so the whole group is killed, not the parent alone.
@@ -348,56 +350,59 @@ def run_capped(
         stderr=subprocess.PIPE,
         start_new_session=True,
     )
-    timed_out = threading.Event()
-
-    def kill() -> None:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-
-    def expire() -> None:
-        timed_out.set()
-        kill()
-
-    timer = threading.Timer(timeout, expire)
-    timer.start()
+    assert proc.stdin and proc.stdout and proc.stderr
+    deadline = time.monotonic() + timeout
     chunks: dict[str, bytes] = {}
     over: list[str] = []
+    ended = threading.Semaphore(0)
+
+    def feed(stream: IO[bytes]) -> None:
+        try:
+            stream.write(stdin)
+            stream.close()
+        except BrokenPipeError:
+            pass
 
     def drain(name: str, stream: IO[bytes]) -> None:
         data = bytearray()
-        while block := stream.read(65536):
+        while block := stream.read1(65536):  # type: ignore[attr-defined]
             if len(data) + len(block) > limit:
                 over.append(name)
-                kill()
                 break
             data += block
         chunks[name] = bytes(data)
+        stream.close()  # a flooding writer gets SIGPIPE
+        ended.release()
 
-    readers = [
-        threading.Thread(target=drain, args=(name, stream))
-        for name, stream in (("out", proc.stdout), ("err", proc.stderr))
-        if stream is not None
-    ]
-    for reader in readers:
-        reader.start()
-    try:
-        if proc.stdin is not None:
-            proc.stdin.write(stdin)
-            proc.stdin.close()
-    except BrokenPipeError:
-        pass
-    for reader in readers:
-        reader.join()
-    code = proc.wait()
-    timer.cancel()
+    # Daemons: a pipe held open by a child that cannot be killed blocks nobody.
+    for target, args in (
+        (feed, (proc.stdin,)),
+        (drain, ("out", proc.stdout)),
+        (drain, ("err", proc.stderr)),
+    ):
+        threading.Thread(target=target, args=args, daemon=True).start()
+    timed_out = False
+    for _ in range(2):
+        if not ended.acquire(timeout=max(0.0, deadline - time.monotonic())):
+            timed_out = True
+        if timed_out or over:
+            break
+    if not over and not timed_out:
+        try:
+            proc.wait(max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            timed_out = True
+    if over or timed_out:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
     if over:
         raise BrokerError(EXIT_REFUSED, f"guest output over {limit} bytes: {over}")
-    if timed_out.is_set():
+    if timed_out:
         raise BrokerError(EXIT_FAILED, f"guest command timed out after {timeout} s")
     return subprocess.CompletedProcess(
-        list(command), code, chunks.get("out", b""), chunks.get("err", b"")
+        list(command), proc.returncode, chunks.get("out", b""), chunks.get("err", b"")
     )
 
 
