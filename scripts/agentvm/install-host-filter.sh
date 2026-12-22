@@ -69,6 +69,15 @@ if vm_processes; then
   echo "VMs of $VM_USER run; stop them: sudo -u $VM_USER -H $LIMACTL stop <vm>" >&2; exit 1
 fi
 
+# Root works in the home of _agentvm below: no process of it may be there to swap a path,
+# none may start, and a link it planted earlier is refused.
+rm -f /etc/sudoers.d/darkfactory-agentvm
+if id -u "$VM_USER" >/dev/null 2>&1; then stop_user; fi
+for p in "$VM_HOME" "$VM_HOME/.lima" "$VM_HOME/.lima/_config" "$VM_HOME/.lima/_config/user" \
+  "$VM_HOME/.lima/_config/user.pub"; do
+  [ ! -L "$p" ] || { echo "refusing, $p is a link" >&2; exit 1; }
+done
+
 echo "1/5 user $VM_USER (uid $VM_ID): the VM processes run as it, and pf matches it"
 if ! dscl . -read "/Groups/$VM_USER" >/dev/null 2>&1; then
   dscl . -create "/Groups/$VM_USER" PrimaryGroupID "$VM_ID"
@@ -100,7 +109,6 @@ install -o root -g wheel -m 644 "$HERE/com.darkfactory.agentvm-pf.plist" "$PLIST
 launchctl bootstrap system "$PLIST"
 sleep 2
 
-rm -f /etc/sudoers.d/darkfactory-agentvm  # re-run: no grant while the tree changes owner
 echo "4/5 move the VMs to $VM_HOME/.lima (disks keep the guest logins)"
 install -d -o "$VM_USER" -g "$VM_USER" -m 700 "$VM_HOME/.lima/_config"
 for f in user user.pub; do
