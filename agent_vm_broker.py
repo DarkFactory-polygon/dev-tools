@@ -478,9 +478,10 @@ SANDBOX_FAILED = 125  # sandbox-run: the sandbox itself did not work
 
 GUEST_SANDBOX_FILES = r"""
 set -eu
+test -s /usr/local/share/df-sandbox/image-id
 cat "$(command -v sandbox-run)"; printf '\0'
 cat "$(command -v sandbox-deps)"; printf '\0'
-cat "${SANDBOX_SHARE:-/usr/local/share/df-sandbox}/Containerfile"
+cat /usr/local/share/df-sandbox/Containerfile
 """
 
 GUEST_DEPS = r"""

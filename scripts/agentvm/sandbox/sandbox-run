@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/bash -p
 # sandbox-run <command...>: run a command on a copy of this work tree in a
 # throwaway container.
 #   sandbox-run uv run pytest -q
@@ -15,20 +15,36 @@
 #
 # Exit code: the command's; 125 usage or no sandbox, 124 over the time limit.
 set -uo pipefail
-IMAGE=localhost/df-sandbox
+PATH=/usr/local/bin:/usr/bin:/bin
+export PATH
+SHARE=/usr/local/share/df-sandbox
 LIMIT_S=${SANDBOX_LIMIT_S:-600}   # may only be lowered
 [[ $LIMIT_S =~ ^[1-9][0-9]{0,2}$ ]] && [ "$LIMIT_S" -le 600 ] || LIMIT_S=600
 MAX_OUTPUT=60000
 [ $# -gt 0 ] || { sed -n '2,5p' "$0" >&2; exit 125; }
-top=$(git rev-parse --show-toplevel) || exit 125
+# podman without anything the agent could write: its own environment, and a
+# root-owned empty HOME, so that no containers.conf, mounts.conf or storage.conf
+# of `agent` can add a mount or a runtime.
+pod() {
+    env -i PATH="$PATH" HOME="$SHARE/home" XDG_CONFIG_HOME="$SHARE/home/.config" \
+        XDG_DATA_HOME="$HOME/.local/share" XDG_RUNTIME_DIR="/run/user/$(id -u)" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus" podman "$@"
+}
+# The task directory by path, not by asking git: `.git/config` is the agent's.
+work=$(cd "$HOME/work" && pwd -P) || exit 125
+here=$(pwd -P)
+id=${here#"$work"/}
+id=${id%%/*}
+top=$work/$id
+if [ "${here#"$work"/}" = "$here" ] || [ ! -d "$top/.git" ]; then
+    echo "sandbox-run: run it inside a task directory of $work" >&2
+    exit 125
+fi
 cd "$top" || exit 125
-id=$(basename "$top")
-XDG_RUNTIME_DIR="/run/user/$(id -u)"
-DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
-export XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
-podman image exists "$IMAGE" || { echo "sandbox-run: no image $IMAGE" >&2; exit 125; }
+IMAGE=$(cat "$SHARE/image-id") && pod image exists "$IMAGE" \
+    || { echo "sandbox-run: no sandbox image" >&2; exit 125; }
 deps=()
-if podman volume exists "df-deps-$id"; then deps=(-v "df-deps-$id:/deps:O"); fi
+if pod volume exists "df-deps-$id"; then deps=(-v "df-deps-$id:/deps:O"); fi
 
 # One container at a time: the limits below are per container.
 exec 9> "$HOME/work/.sandbox.lock"
@@ -36,7 +52,7 @@ flock -w "$LIMIT_S" 9 \
     || { echo "sandbox-run: another run holds the sandbox" >&2; exit 125; }
 
 tree() {  # the files as they are now; a deleted tracked file is simply absent
-    git -c core.fsmonitor=false ls-files -z --cached --others --exclude-standard \
+    git --git-dir="$top/.git" --work-tree="$top" -c core.fsmonitor=false ls-files -z --cached --others --exclude-standard \
         | while IFS= read -r -d '' f; do
             if [ -e "$f" ] || [ -L "$f" ]; then printf '%s\0' "$f"; fi
         done | sort -zu \
@@ -49,7 +65,7 @@ git init -q -b master; git add -A; git commit -q --allow-empty -m snapshot
 exec "$@" < /dev/null'
 
 start=$(date +%s)
-tree | podman run --rm -i --pull=never --network=none --read-only --cap-drop=all \
+tree | pod run --rm -i --pull=never --network=none --read-only --cap-drop=all \
     --security-opt=no-new-privileges --user 1000:1000 --http-proxy=false \
     --memory=2g --memory-swap=2g --cpus=2 --pids-limit=512 \
     --tmpfs /tmp:rw,exec,size=1g,mode=1777 --timeout "$LIMIT_S" \
@@ -63,7 +79,8 @@ if [ "$seconds" -ge "$LIMIT_S" ] && [ "$code" -ne 0 ]; then
 fi
 # For the broker's log. The agent could write this file too: the broker's own
 # run after the agent is the one to trust.
-python3 -c 'import json, sys
+# -I: no module of the work tree is imported (this runs next to the login).
+python3 -I -c 'import json, sys
 print(json.dumps({"code": int(sys.argv[1]), "seconds": int(sys.argv[2]),
                   "command": " ".join(sys.argv[3:])[:200]}))' \
     "$code" "$seconds" "$@" >> "$HOME/work/$id.sandbox.jsonl"

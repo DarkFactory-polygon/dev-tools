@@ -34,17 +34,26 @@ loginctl enable-linger agent
 d=$(mktemp -d); trap "rm -rf \"$d\"" EXIT
 tar -xf - -C "$d"
 install -o root -g root -m 755 "$d/sandbox-run" "$d/sandbox-deps" /usr/local/bin/
-install -d -o root -g root -m 755 /usr/local/share/df-sandbox
-install -o root -g root -m 644 "$d/Containerfile" /usr/local/share/df-sandbox/'
+s=/usr/local/share/df-sandbox
+install -d -o root -g root -m 755 "$s" "$s/home" "$s/home/.config"
+rm -f "$s/image-id"   # no run until the new image is built
+install -o root -g root -m 644 "$d/Containerfile" "$s/"'
 # shellcheck disable=SC2016
 as_agent='set -eu; cd /
 export XDG_RUNTIME_DIR=/run/user/$(id -u)
 export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
 podman build -q -t localhost/df-sandbox /usr/local/share/df-sandbox'
+# The image by its id, in a file of root: a tag could be moved later.
+# shellcheck disable=SC2016
+pin='set -eu; id=$(cat); echo "$id" | grep -Eqx "[0-9a-f]{64}"
+echo "$id" > /usr/local/share/df-sandbox/image-id'
 
 COPYFILE_DISABLE=1 tar --no-xattrs -cf - -C "$here/sandbox" sandbox-run sandbox-deps Containerfile \
     | "${L[@]}" shell --workdir / "$vm" sudo sh -c "$as_root" \
     || { echo "$vm: install failed" >&2; exit 1; }
-"${L[@]}" shell --workdir / "$vm" sudo -u agent -H sh -c "$as_agent" < /dev/null \
+image=$("${L[@]}" shell --workdir / "$vm" sudo -u agent -H sh -c "$as_agent" \
+    < /dev/null | tail -n 1) \
+    && printf '%s\n' "$image" \
+    | "${L[@]}" shell --workdir / "$vm" sudo sh -c "$pin" \
     || { echo "$vm: image build failed" >&2; exit 1; }
 echo "$vm: sandbox installed"

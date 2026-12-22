@@ -43,6 +43,22 @@ SANDBOX_LIMIT_S=5 check "time is limited"    124  sleep 60
 check "a write in the sandbox"               0    sh -c "echo changed > tracked.txt; rm new.txt"
 if [ "$(cat tracked.txt)" = tracked ] && [ -f new.txt ]; then echo "PASS the work tree is unchanged"
 else echo "FAIL the work tree changed"; bad=1; fi
+# Files the agent can write must not reach what runs in the VM itself.
+printf "%s\n" "open(\"$ws/escaped\", \"w\")" > json.py
+check "a module of the tree"                 0    true
+if [ -e escaped ]; then echo "FAIL json.py of the tree ran in the VM"; bad=1
+else echo "PASS json.py of the tree did not run in the VM"; fi
+conf="$HOME/.config/containers"
+if [ -e "$conf" ]; then echo "FAIL $conf exists: look at it, then remove it"; bad=1; else
+    mkdir -p "$conf"
+    printf "[containers]\nvolumes = [\"%s:/leak\"]\n" "$HOME" > "$conf/containers.conf"
+    echo "$HOME:/leak" > "$conf/mounts.conf"
+    check "podman settings of agent are ignored" 0 sh -c "test ! -e /leak"
+    rm -f "$conf/containers.conf" "$conf/mounts.conf"; rmdir "$conf"
+fi
+git config core.worktree "$HOME"
+check "git settings cannot move the tree"    0    sh -c "test -f tracked.txt && test ! -e work"
+git config --unset core.worktree
 check "the exit code is the command'"'"'s"   7    sh -c "exit 7"
 if [ -z "$(podman ps -aq)" ]; then echo "PASS no container is left"; else echo "FAIL containers left"; bad=1; fi
 if [ -w /usr/local/bin/sandbox-run ]; then echo "FAIL the agent can write sandbox-run"; bad=1

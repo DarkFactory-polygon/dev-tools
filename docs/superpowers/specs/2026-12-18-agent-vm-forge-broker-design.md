@@ -151,6 +151,9 @@ branch, no tags, no refs outside `refs/heads/<branch>`) before pushing.
   returned head and logs the result (`tests`), next to the author's own runs
   (`author-runs`, from a file the agent could write). A red suite does not stop
   the pull request: the required build decides.
+- Nothing the agent can write steers what `sandbox-run` does in the VM itself:
+  podman gets a clean environment and a root-owned empty home, the image is run
+  by an id that root recorded, and the tree is found by path, not by git config.
 - The broker compares the installed sandbox files with the checkout's before
   each task and refuses (exit 2) a VM where they differ. This finds an outdated
   VM, not a hostile one: the guest reports its own files.
