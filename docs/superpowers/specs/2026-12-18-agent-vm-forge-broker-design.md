@@ -109,6 +109,10 @@ rejected.
 | `publish_review` | `pr`, `head`, `verdict`, `body` | publishes through the publish half of `review-pr.sh` as the VM's account; refuses if the VM's account submitted the PR or `head` is not the PR's head |
 | `merge` | `pr` | runs `onedev-merge.sh <repo> <pr>` with `MERGE_ONEDEV_ENV` from the map; exit code returned to the guest as is |
 
+The author agent and the reviewer both get the task as title plus
+description. For a review the host reads them from the pull request into the
+facts file (`onedev-review-facts.sh`), next to base and head.
+
 Checks the broker adds on top of the forge: request size limit, a fixed
 schema (unknown fields rejected), repository from the fleet list only,
 rate limit per VM, and an append-only log on the host of every request

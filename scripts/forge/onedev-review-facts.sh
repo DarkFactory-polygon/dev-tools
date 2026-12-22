@@ -57,6 +57,7 @@ read -r base head state <<EOF
 $facts
 EOF
 [ "$state" = "OPEN" ] || die 2 "${slug}#${pr} is not open (state=$state)"
+task=$(forge_pr_task) || die 4 "could not read the task of ${slug}#${pr}"
 reviews=$(forge_past_reviews) || die 4 "could not read past reviews of ${slug}#${pr}"
 
 forge_git -C "$repo_dir" fetch -q --no-tags origin \
@@ -69,7 +70,8 @@ fetched=$(git -C "$repo_dir" rev-parse "refs/review/pr-$pr")
 
 jq -n --arg slug "$slug" --argjson pr "$pr" --arg base "$base" \
     --arg head "$head" --arg state "$state" --arg login "$REVIEW_LOGIN" \
-    --argjson reviews "$reviews" \
+    --argjson reviews "$reviews" --argjson task "$task" \
     '{slug: $slug, pr: $pr, base: $base, head: $head,
       head_ref: ("refs/pulls/" + ($pr | tostring) + "/head"),
-      state: $state, login: $login, reviews: $reviews}'
+      state: $state, login: $login, title: $task.title,
+      description: $task.description, reviews: $reviews}'

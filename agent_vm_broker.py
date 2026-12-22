@@ -117,6 +117,11 @@ this branch with `git add` and `git commit` and a conventional commit
 message; leave the work tree clean. Do not push, do not create branches, do
 not try to reach any forge: the result is taken from your commits.
 
+The task is the title and the description together: a path or a name given
+only in the title is a requirement too.
+
+Title: {title}
+
 Task:
 
 """
@@ -900,7 +905,7 @@ class Broker:
 
     def _agent(self, guest: Guest, task: Task, task_id: str, branch: str) -> None:
         """Run Claude Code in the guest on the task."""
-        prompt = PROMPT_RULES.format(branch=branch) + task.text
+        prompt = PROMPT_RULES.format(branch=branch, title=task.title) + task.text
         started = self.now()
         done = guest.run(
             GUEST_AGENT, [task_id, GUEST_TOOLS], prompt.encode(), self.agent_timeout
