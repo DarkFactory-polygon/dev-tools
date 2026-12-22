@@ -1,0 +1,17 @@
+# The image of `sandbox-run`: uv, git and the interpreters our repositories
+# support. No login and no repository code goes in. Built in the VM by
+# scripts/agentvm/install-sandbox.sh.
+FROM ghcr.io/astral-sh/uv:bookworm-slim@sha256:22334efe746f1b69217d455049b484d7b8cacfb2d5f42555580b62415a98e0a3
+RUN apt-get update -qq \
+    && apt-get install -y -qq --no-install-recommends git >/dev/null \
+    && rm -rf /var/lib/apt/lists/*
+ENV UV_PYTHON_INSTALL_DIR=/opt/python
+RUN uv python install 3.11 3.12 3.13 && chmod -R a+rX /opt/python
+# Nothing is fetched when the image runs a test.
+ENV UV_PYTHON_DOWNLOADS=never UV_NO_PROGRESS=1 UV_LINK_MODE=copy \
+    UV_CACHE_DIR=/deps/cache UV_PROJECT_ENVIRONMENT=/tmp/venv HOME=/tmp/home \
+    PYTHONDONTWRITEBYTECODE=1
+RUN mkdir /deps && chown 1000:1000 /deps \
+    && git config --system user.name sandbox \
+    && git config --system user.email sandbox@agents.invalid
+USER 1000:1000

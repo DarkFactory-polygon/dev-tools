@@ -7,9 +7,11 @@ bare repository reached through `url.<path>.insteadOf`. No network, no VM.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
+import tarfile
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -44,6 +46,21 @@ printf '{"is_error": false, "num_turns": 3, "total_cost_usd": 0.01, "result": "o
 """
 
 
+# The sandbox of the guest: the installed files are the checkout's, with the
+# fakes in front of them only for execution.
+FAKE_SANDBOX = r"""#!/bin/sh
+echo "$PWD: $*" >> "$HOME/sandbox-calls.txt"
+echo "{\"code\": ${FAKE_TESTS:-0}, \"seconds\": 1, \"command\": \"$*\", \"x\": 1}" \
+    >> "$HOME/work/$(basename "$PWD").sandbox.jsonl"
+echo "suite output"
+exit "${FAKE_TESTS:-0}"
+"""
+FAKE_DEPS = r"""#!/bin/sh
+cat > "$HOME/deps-$1.tar"
+exit "${FAKE_DEPS:-0}"
+"""
+
+
 class LocalGuest:
     """The guest shell, run locally with a HOME of its own."""
 
@@ -51,14 +68,21 @@ class LocalGuest:
         self.home = home
         self.mode = mode
         self.calls: list[tuple[list[str], bytes]] = []
+        self.env: dict[str, str] = {}
+        self.sandbox = b"\0".join(
+            (b.SANDBOX_DIR / name).read_bytes() for name in b.SANDBOX_FILES
+        )
 
     def run(
         self, script: str, args: Sequence[str], stdin: bytes | None, timeout: int
     ) -> subprocess.CompletedProcess[bytes]:
         self.calls.append(([script, *args], stdin or b""))
+        if script == b.GUEST_SANDBOX_FILES:
+            return subprocess.CompletedProcess([], 0, self.sandbox, b"")
         env = {
             "HOME": str(self.home),
-            "PATH": os.environ["PATH"],
+            "PATH": f"{self.home / 'sandbox-bin'}:{os.environ['PATH']}",
+            **self.env,
             "FAKE_AGENT": self.mode,
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_GLOBAL": "/dev/null",
@@ -116,6 +140,7 @@ class World:
         _git("config", "user.email", "t@t", cwd=seed)
         _git("config", "user.name", "t", cwd=seed)
         (seed / "README.md").write_text("demo\n")
+        (seed / "uv.lock").write_text("version = 1\n")
         _git("add", ".", cwd=seed)
         _git("commit", "-q", "-m", "init", cwd=seed)
         _git("clone", "-q", "--bare", str(seed), str(self.origin), cwd=tmp)
@@ -144,6 +169,12 @@ class World:
         claude = self.home / ".local/bin/claude"
         claude.write_text(FAKE_CLAUDE)
         claude.chmod(0o755)
+        (self.home / "sandbox-bin").mkdir()
+        fakes = {"sandbox-run": FAKE_SANDBOX, "sandbox-deps": FAKE_DEPS}
+        for name, text in fakes.items():
+            fake = self.home / "sandbox-bin" / name
+            fake.write_text(text)
+            fake.chmod(0o755)
         self.log = tmp / "log.jsonl"
         self.forge = FakeForge("claudebot")
 
@@ -192,7 +223,8 @@ def test_task_becomes_a_pushed_branch_and_a_pull_request(world: World) -> None:
     assert "Add one line to README.md." in body["description"]
     steps = [r["step"] for r in world.records()]
     assert steps == [
-        "admitted", "prepared", "agent", "accepted", "pushed", "opened", "done",
+        "admitted", "prepared", "sandbox-deps", "agent", "author-runs", "tests",
+        "accepted", "pushed", "opened", "done",
     ]  # fmt: skip
     # The workspace is gone after the run.
     assert not any((world.home / "work").iterdir())
@@ -245,7 +277,7 @@ def test_base_bundle_carries_only_the_base_branch(world: World) -> None:
     broker, guest = world.broker()
     broker.run(world.task())
     bundle = world.tmp / "handed.bundle"
-    bundle.write_bytes(guest.calls[0][1])
+    bundle.write_bytes(next(data for _, data in guest.calls if data))
     heads = _git("bundle", "list-heads", str(bundle), cwd=world.repo).split("\n")
     assert [h.split(" ")[1] for h in heads if h] == ["refs/heads/master"]
 
@@ -652,3 +684,93 @@ def test_sync_checkout_refuses_rather_than_resets(
         b.sync_checkout(world.repo, "master")
     assert err.value.code == b.EXIT_REFUSED
     assert _git("rev-parse", "HEAD", cwd=world.repo).strip() == before
+
+
+# --- the test sandbox ---------------------------------------------------------
+
+
+def _record(world: World, step: str) -> dict[str, Any]:
+    (record,) = [r for r in world.records() if r["step"] == step]
+    return record
+
+
+def test_the_only_way_to_run_code_is_the_sandbox() -> None:
+    """Broker spec §8: no interpreter runs as `agent`, next to its login."""
+    bash = [t for t in b.GUEST_TOOLS.split(",") if t.startswith("Bash")]
+    assert [t for t in bash if not t.startswith("Bash(git ")] == ["Bash(sandbox-run:*)"]
+
+
+def test_suite_runs_on_the_returned_head_and_is_logged(world: World) -> None:
+    broker, _ = world.broker()
+    task_id, _ = broker.run(world.task())
+    calls = (world.home / "sandbox-calls.txt").read_text().splitlines()
+    assert calls == [f"{world.home}/work/{task_id}: uv run pytest -q"]
+    tests = _record(world, "tests")
+    assert (tests["code"], tests["sandbox_ok"]) == (0, True)
+    assert "suite output" in tests["tail"]
+
+
+@pytest.mark.parametrize(("code", "sandbox_ok"), [(1, True), (125, False)])
+def test_a_red_suite_is_logged_and_the_build_decides(
+    world: World, code: int, sandbox_ok: bool
+) -> None:
+    broker, guest = world.broker()
+    guest.env["FAKE_TESTS"] = str(code)
+    broker.run(world.task())
+    tests = _record(world, "tests")
+    assert (tests["code"], tests["sandbox_ok"]) == (code, sandbox_ok)
+    assert len(world.forge.opened) == 1
+
+
+def test_the_authors_runs_are_logged_as_known_fields_only(world: World) -> None:
+    raw = b'{"code": 1, "seconds": 2, "command": "uv run pytest", "x": 9}\nnoise\n[1]\n'
+    assert b._author_runs(raw) == [
+        {"code": 1, "seconds": 2, "command": "uv run pytest"}
+    ]
+
+
+def test_dependencies_come_from_the_base_in_a_fix_round_too(world: World) -> None:
+    """The container with a network never sees the agent's branch."""
+    _opened(world)
+    broker, guest = world.broker()
+    broker.rework(world.task(), 9)
+    (tar,) = [data for argv, data in guest.calls if argv[0] == b.GUEST_DEPS]
+    base = subprocess.run(
+        ["git", "archive", "--format=tar", world.base_sha],
+        cwd=world.repo, capture_output=True, check=True,
+    ).stdout  # fmt: skip
+    assert _untar(tar) == _untar(base)
+
+
+def _untar(data: bytes) -> dict[str, bytes]:
+    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+        return {m.name: f.read() for m in tar.getmembers() if (f := tar.extractfile(m))}
+
+
+def test_no_agent_runs_without_its_dependencies(world: World) -> None:
+    broker, guest = world.broker()
+    guest.env["FAKE_DEPS"] = "1"
+    with pytest.raises(b.BrokerError, match="dependencies") as err:
+        broker.run(world.task())
+    assert err.value.code == b.EXIT_FAILED
+    assert not (world.home / "prompt.txt").exists()
+    assert not any((world.home / "work").iterdir())
+
+
+def test_a_vm_with_another_sandbox_is_refused(world: World) -> None:
+    broker, guest = world.broker()
+    guest.sandbox += b"\n# edited in the guest"
+    with pytest.raises(b.BrokerError, match="install-sandbox") as err:
+        broker.run(world.task())
+    assert err.value.code == b.EXIT_REFUSED
+    assert not (world.home / "prompt.txt").exists()
+
+
+def test_repository_without_a_lock_file_has_no_suite(world: World) -> None:
+    _git("rm", "-q", "uv.lock", cwd=world.repo)
+    _git("-c", "user.name=x", "-c", "user.email=x@x", "commit", "-q", "-m", "no",
+         cwd=world.repo)  # fmt: skip
+    _git("push", "-q", "origin", "HEAD:master", cwd=world.repo)
+    broker, _ = world.broker()
+    broker.run(world.task())
+    assert _record(world, "tests")["skipped"] == "no uv.lock"

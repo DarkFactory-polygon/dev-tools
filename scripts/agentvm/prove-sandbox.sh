@@ -1,0 +1,53 @@
+#!/bin/bash
+# Prove what `sandbox-run` cannot do, on a running VM that has it installed:
+#   scripts/agentvm/prove-sandbox.sh claude-agent
+# It runs hostile commands in the sandbox as the agent would. Every line must say
+# PASS; the exit code is 1 otherwise. It leaves nothing behind in the VM.
+set -uo pipefail
+[ $# -eq 1 ] || { sed -n '2,3p' "$0" >&2; exit 2; }
+vm=$1
+L=(sudo -n -u _agentvm -H "${AGENTVM_LIMACTL:-/usr/local/libexec/darkfactory/agentvm-limactl}")
+[ -z "${AGENTVM_NO_SUDO:-}" ] || L=("$AGENTVM_LIMACTL")   # a test VM of the caller
+
+# shellcheck disable=SC2016  # expanded in the guest
+probe='set -u
+ws=$(mktemp -d "$HOME/work/proof-XXXXXX"); cd "$ws" || exit 1
+trap "rm -rf \"$ws\" \"$ws.sandbox.jsonl\"" EXIT
+git init -q; echo tracked > tracked.txt; echo "*.key" > .gitignore; echo x > hidden.key
+git add tracked.txt .gitignore; echo new > new.txt
+bad=0
+check() {  # name, wanted exit (0 | fail), command...
+    local name=$1 want=$2 code; shift 2
+    sandbox-run "$@" > out.log 2>&1; code=$?
+    mv out.log "$ws.log"
+    if { [ "$want" = 0 ] && [ $code -eq 0 ]; } || { [ "$want" = fail ] && [ $code -ne 0 ]; } \
+        || [ "$want" = "$code" ]; then echo "PASS $name"
+    else echo "FAIL $name (exit $code): $(tail -c 300 "$ws.log")"; bad=1; fi
+    rm -f "$ws.log"
+}
+check "the tree goes in, new files too"      0    test -f tracked.txt -a -f new.txt
+check "ignored files stay out"               fail test -e hidden.key
+check "the home of agent is not there"       fail test -e "$HOME"
+check "it does not run as agent or root"     0    sh -c "test \$(id -u) = 1000 && grep -Eq \"^ *0 +$(id -u) +1$\" /proc/self/uid_map"
+check "no interface but loopback"            0    sh -c "test \"\$(ls /sys/class/net)\" = lo"
+check "no internet"                          fail python3.13 -c "import socket; socket.create_connection((\"1.1.1.1\", 443), 5)"
+check "no DNS"                               fail getent hosts pypi.org
+check "no way to the VM"                     fail python3.13 -c "import socket; socket.create_connection((\"192.168.5.15\", 22), 5)"
+check "no capability"                        0    grep -q "^CapEff:.0000000000000000$" /proc/self/status
+check "no new privileges"                    0    grep -q "^NoNewPrivs:.1$" /proc/self/status
+check "the root file system is read-only"    fail touch /usr/x
+check "memory is limited"                    fail python3.13 -c "b = bytearray(3 << 30)"
+check "processes are limited"                0    sh -c "test \$(cat /sys/fs/cgroup/pids.max) = 512"
+check "CPU is limited"                       0    sh -c "test \"\$(cat /sys/fs/cgroup/cpu.max)\" = \"200000 100000\""
+SANDBOX_LIMIT_S=5 check "time is limited"    124  sleep 60
+check "a write in the sandbox"               0    sh -c "echo changed > tracked.txt; rm new.txt"
+if [ "$(cat tracked.txt)" = tracked ] && [ -f new.txt ]; then echo "PASS the work tree is unchanged"
+else echo "FAIL the work tree changed"; bad=1; fi
+check "the exit code is the command'"'"'s"   7    sh -c "exit 7"
+if [ -z "$(podman ps -aq)" ]; then echo "PASS no container is left"; else echo "FAIL containers left"; bad=1; fi
+if [ -w /usr/local/bin/sandbox-run ]; then echo "FAIL the agent can write sandbox-run"; bad=1
+else echo "PASS the agent cannot change sandbox-run"; fi
+exit $bad'
+"${L[@]}" shell --workdir / "$vm" sudo -u agent -H env \
+    PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin bash -c \
+    'export XDG_RUNTIME_DIR=/run/user/$(id -u); eval "$1"' prove "$probe" < /dev/null

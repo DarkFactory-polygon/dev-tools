@@ -108,6 +108,9 @@ GUEST_TOOLS = ",".join(
         "Bash(git log:*)",
         "Bash(git add:*)",
         "Bash(git commit:*)",
+        # Code runs only there: a throwaway container without the home of
+        # `agent`, network or capabilities. Never add an interpreter here.
+        "Bash(sandbox-run:*)",
     ]
 )
 PROMPT_RULES = """\
@@ -116,6 +119,13 @@ below inside this repository only. When you are done, commit every change on
 this branch with `git add` and `git commit` and a conventional commit
 message; leave the work tree clean. Do not push, do not create branches, do
 not try to reach any forge: the result is taken from your commits.
+
+Run code only with `sandbox-run <command>`, for example
+`sandbox-run uv run pytest -q` or `sandbox-run uv run ruff check .`. It runs
+the command on a copy of the work tree as it is now, committed or not, in a
+container without a network; files changed there are not kept. Before the last
+commit run the whole test suite and fix what your change broke. If you could
+not run it, say so in the commit message.
 
 The task is the title and the description together: a path or a name given
 only in the title is a requirement too.
@@ -461,6 +471,37 @@ PATH="$HOME/.local/bin:$PATH" claude -p --output-format json \
     --permission-mode acceptEdits --allowedTools "$2"
 """
 
+SANDBOX_DIR = DEVTOOLS / "scripts/agentvm/sandbox"
+SANDBOX_FILES = ("sandbox-run", "sandbox-deps", "Containerfile")
+SANDBOX_TIMEOUT_S = 1300  # sandbox-run: up to 600 s for the lock, 600 s to run
+SANDBOX_FAILED = 125  # sandbox-run: the sandbox itself did not work
+
+GUEST_SANDBOX_FILES = r"""
+set -eu
+cat "$(command -v sandbox-run)"; printf '\0'
+cat "$(command -v sandbox-deps)"; printf '\0'
+cat "${SANDBOX_SHARE:-/usr/local/share/df-sandbox}/Containerfile"
+"""
+
+GUEST_DEPS = r"""
+set -eu
+exec sandbox-deps "$1"
+"""
+
+# The author's own runs first, then the broker's run on the returned head.
+GUEST_AUTHOR_RUNS = r"""
+set -eu
+f="$HOME/work/$1.sandbox.jsonl"
+[ ! -f "$f" ] || tail -n 50 "$f"
+"""
+
+GUEST_TESTS = r"""
+set -eu
+cd "$HOME/work/$1"
+[ -f uv.lock ] || exit 77
+exec sandbox-run uv run pytest -q
+"""
+
 GUEST_COLLECT = r"""
 set -eu
 id="$1"; branch="$2"; base_sha="$3"
@@ -507,6 +548,11 @@ cat "$ws/verdict.txt"
 GUEST_CLEANUP = r"""
 set -eu
 rm -rf "$HOME/work/$1" "$HOME/work/$1.bundle" "$HOME/work/$1.out.bundle"
+rm -f "$HOME/work/$1.sandbox.jsonl"
+if command -v podman > /dev/null; then
+    export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+    podman volume rm -f "df-deps-$1" > /dev/null 2>&1 || true
+fi
 """
 
 
@@ -676,6 +722,7 @@ class Broker:
             )
         git(repo, "fetch", "-q", "--no-tags", "origin",
             f"+refs/heads/{branch}:refs/remotes/origin/{branch}",
+            f"+refs/heads/{task.base}:refs/remotes/origin/{task.base}",
             token=profile.token)  # fmt: skip
         old = git(repo, "rev-parse", f"refs/remotes/origin/{branch}").strip()
         on_branch = Task(task.vm, task.repo, task.title, task.text, base=branch)
@@ -684,8 +731,10 @@ class Broker:
             out_bundle = Path(tmp) / "out.bundle"
             self._prepare(guest, repo, on_branch, task_id, branch, old, profile, tmp)
             try:
+                self._deps(guest, repo, task_id, task.base)
                 self._agent(guest, task, task_id, branch)
                 out_bundle.write_bytes(self._collect(guest, task_id, branch, old))
+                self._tests(guest, task_id)
             finally:
                 if not self.keep_workspace:
                     guest.run(GUEST_CLEANUP, [task_id], None, 120)
@@ -869,8 +918,10 @@ class Broker:
             out_bundle = Path(tmp) / "out.bundle"
             self._prepare(guest, repo, task, task_id, branch, base_sha, profile, tmp)
             try:
+                self._deps(guest, repo, task_id, task.base)
                 self._agent(guest, task, task_id, branch)
                 out_bundle.write_bytes(self._collect(guest, task_id, branch, base_sha))
+                self._tests(guest, task_id)
             finally:
                 if not self.keep_workspace:
                     guest.run(GUEST_CLEANUP, [task_id], None, 120)
@@ -893,6 +944,7 @@ class Broker:
         tmp: str,
     ) -> None:
         """Hand the guest a bundle of the base branch and a fresh workspace."""
+        _check_sandbox(guest, task.vm)
         clean = _bundle_with_branch(repo, base_sha, task.base, Path(tmp))
         done = guest.run(
             GUEST_PREPARE,
@@ -902,6 +954,47 @@ class Broker:
         )
         _check_guest(done, "prepare the workspace")
         self.log(task_id, "prepared", base=base_sha)
+
+    def _deps(self, guest: Guest, repo: Path, task_id: str, base: str) -> None:
+        """Fetch the dependencies of `origin/<base>` for the sandbox.
+
+        This is the one container with a network, so it gets the merged base,
+        also in a fix round: never the tree of the agent's branch.
+        """
+        started = self.now()
+        ref = f"refs/remotes/origin/{base}"
+        tree = subprocess.run(
+            ["git", "-C", str(repo), "archive", "--format=tar", ref],
+            capture_output=True, check=True,
+        ).stdout  # fmt: skip
+        done = guest.run(GUEST_DEPS, [task_id], tree, 700)
+        self.log(task_id, "sandbox-deps", code=done.returncode,
+                 seconds=round(self.now() - started))  # fmt: skip
+        if done.returncode != 0:
+            raise BrokerError(
+                EXIT_FAILED,
+                f"dependencies not fetched: {done.stdout.decode()[-400:]}",
+            )
+
+    def _tests(self, guest: Guest, task_id: str) -> None:
+        """Log what the author ran, then run the suite on the returned head.
+
+        The work tree is clean here (`_collect`), so it is that head. A red
+        suite does not stop the pull request: the required build does. The
+        author's own records come from a file it could write, the broker's run
+        does not depend on them.
+        """
+        runs = guest.run(GUEST_AUTHOR_RUNS, [task_id], None, 60)
+        self.log(task_id, "author-runs", runs=_author_runs(runs.stdout))
+        started = self.now()
+        done = guest.run(GUEST_TESTS, [task_id], None, SANDBOX_TIMEOUT_S)
+        if done.returncode == 77:
+            self.log(task_id, "tests", skipped="no uv.lock")
+            return
+        self.log(task_id, "tests", code=done.returncode,
+                 sandbox_ok=done.returncode != SANDBOX_FAILED,
+                 seconds=round(self.now() - started),
+                 tail=done.stdout.decode(errors="replace")[-500:])  # fmt: skip
 
     def _agent(self, guest: Guest, task: Task, task_id: str, branch: str) -> None:
         """Run Claude Code in the guest on the task."""
@@ -1037,6 +1130,32 @@ def _check_guest(done: subprocess.CompletedProcess[bytes], what: str) -> None:
             f"could not {what} in the VM (exit {done.returncode}): "
             f"{done.stderr.decode()[-400:]}",
         )
+
+
+def _check_sandbox(guest: Guest, vm: str) -> None:
+    """Refuse a VM whose sandbox is missing or is not the checkout's."""
+    done = guest.run(GUEST_SANDBOX_FILES, [], None, 60)
+    want = b"\0".join((SANDBOX_DIR / name).read_bytes() for name in SANDBOX_FILES)
+    if done.returncode != 0 or done.stdout != want:
+        raise BrokerError(
+            EXIT_REFUSED,
+            f"the test sandbox of {vm} is missing or outdated"
+            f" (scripts/agentvm/install-sandbox.sh {vm})",
+        )
+
+
+def _author_runs(raw: bytes) -> list[dict[str, object]]:
+    """The author's `sandbox-run` records: untrusted, so only known fields."""
+    runs: list[dict[str, object]] = []
+    for line in raw.decode(errors="replace").splitlines():
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(record, dict):
+            keep = {k: record.get(k) for k in ("code", "seconds")}
+            runs.append({**keep, "command": str(record.get("command", ""))[:200]})
+    return runs
 
 
 def _agent_summary(stdout: bytes) -> dict[str, object]:
