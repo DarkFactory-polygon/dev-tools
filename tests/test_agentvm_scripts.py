@@ -141,6 +141,20 @@ def test_delete_user_never_deletes_a_vm_it_was_not_told_about(host: Host) -> Non
     assert done.returncode != 0
 
 
+def test_a_link_planted_as_a_vm_deletes_nothing_behind_it(host: Host) -> None:
+    """_agentvm owns the VM home, so root must not follow what lies there."""
+    victim = host.root / "victim"
+    victim.mkdir()
+    for name in ("a.pid", "ssh.config"):
+        (victim / name).write_text("keep")
+    vm = host.vm_home / ".lima/claude-agent"
+    vm.rename(host.root / "moved")
+    vm.symlink_to(victim)
+    done = host.uninstall("--restore-vms")
+    assert done.returncode != 0
+    assert sorted(p.name for p in victim.iterdir()) == ["a.pid", "ssh.config"]
+
+
 def test_delete_user_needs_restore(host: Host) -> None:
     assert host.uninstall("--delete-user").returncode == 2
     assert all(p.exists() for p in host.installed())

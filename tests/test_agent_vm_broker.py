@@ -467,12 +467,23 @@ def test_no_vm_is_touched_without_the_host_filter(
 def test_guest_root_locked_needs_the_guests_answer(
     monkeypatch: pytest.MonkeyPatch, code: int, stdout: bytes, locked: bool
 ) -> None:
-    def fake(cmd: list[str], **_: Any) -> subprocess.CompletedProcess[bytes]:
+    def fake(cmd: list[str], *_: Any) -> subprocess.CompletedProcess[bytes]:
         assert tuple(cmd[: len(b.LIMACTL)]) == b.LIMACTL
         return subprocess.CompletedProcess(cmd, code, stdout, b"")
 
-    monkeypatch.setattr(b.subprocess, "run", fake)
+    monkeypatch.setattr(b, "run_capped", fake)
     assert b.guest_root_locked("claude-agent") is locked
+
+
+@pytest.mark.parametrize("script", ["yes", "sleep 5"])
+def test_a_flooding_or_silent_guest_is_not_locked(
+    monkeypatch: pytest.MonkeyPatch, script: str
+) -> None:
+    real = b.run_capped
+    monkeypatch.setattr(
+        b, "run_capped", lambda *_: real(["sh", "-c", script], b"", 1, 4096)
+    )
+    assert b.guest_root_locked("claude-agent") is False
 
 
 def test_no_task_runs_in_a_vm_with_guest_root(

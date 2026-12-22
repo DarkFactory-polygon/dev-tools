@@ -420,12 +420,10 @@ def host_filter_active() -> bool:
 def guest_root_locked(vm: str) -> bool:
     """Whether the guest user of `limactl shell` can become `agent` and not root."""
     script = "sudo -n -u agent true && ! sudo -n true 2>/dev/null && echo locked"
+    command = [*LIMACTL, "shell", "--workdir", "/", vm, "sh", "-c", script]
     try:
-        out = subprocess.run(
-            [*LIMACTL, "shell", "--workdir", "/", vm, "sh", "-c", script],
-            stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=60,
-        )  # fmt: skip
-    except subprocess.TimeoutExpired:
+        out = run_capped(command, b"", 60, 4096)
+    except BrokerError:
         return False
     return out.returncode == 0 and out.stdout.strip() == b"locked"
 

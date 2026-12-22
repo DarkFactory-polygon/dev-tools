@@ -34,6 +34,9 @@ safe_chown() {  # owner:group dir
 ' "$stage" "$bad" >&2
     exit 1
   fi
+  # Run state of the old home. Deleted only here: before the check above, a planted link
+  # in place of the VM directory would aim this at another directory.
+  find -P "$t" -xdev -maxdepth 2 -type f \( -name '*.pid' -o -name ssh.config \) -delete
   find -P "$t" -xdev \( -type d -o -type f \) -exec chflags -h nouchg,noschg,nouappnd,nosappnd {} +
   find -P "$t" -xdev \( -type d -o -type f \) -exec chmod -h -N {} + 2>/dev/null || true
   find -P "$t" -xdev \( -type d -o -type f \) -exec chmod -h u-s,g-s,go-w {} +
@@ -66,7 +69,7 @@ if [ $restore -eq 1 ]; then
     src="$VM_HOME/.lima/$vm" dst="$OWNER_HOME/.lima/$vm"
     [ -d "$src" ] || continue
     [ -e "$dst" ] && { echo "$dst exists, $vm left in $src" >&2; continue; }
-    mv "$src" "$dst"; rm -f "$dst"/*.sock "$dst"/*.pid "$dst"/ssh.config; safe_chown "$OWNER:staff" "$dst"
+    mv "$src" "$dst"; safe_chown "$OWNER:staff" "$dst"
     echo "$vm restored to $dst"
   done
 fi
