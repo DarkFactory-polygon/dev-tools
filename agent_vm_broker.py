@@ -96,16 +96,14 @@ LIMACTL = (
     "/usr/local/libexec/darkfactory/agentvm-limactl",
 )  # fmt: skip
 HOST_FILTER_STATUS = ("sudo", "-n", "/usr/local/libexec/darkfactory/agentvm-pf-status")
+# Allowed on top of what `acceptEdits` gives inside the task directory: edits
+# (not in `.git` or `.claude`), reads, and the read-only forms of git. A bare
+# "Edit", "Write" or "Read" would open every path of `agent`, and a rule such as
+# "Bash(git diff:*)" also covers `git diff --output=<any file>`.
 GUEST_TOOLS = ",".join(
     [
-        "Read",
-        "Edit",
-        "Write",
         "Glob",
         "Grep",
-        "Bash(git status:*)",
-        "Bash(git diff:*)",
-        "Bash(git log:*)",
         "Bash(git add:*)",
         "Bash(git commit:*)",
         # Code runs only there: a throwaway container without the home of
@@ -468,7 +466,7 @@ GUEST_AGENT = r"""
 set -eu
 cd "$HOME/work/$1"
 PATH="$HOME/.local/bin:$PATH" claude -p --output-format json \
-    --permission-mode acceptEdits --allowedTools "$2"
+    --permission-mode acceptEdits --setting-sources user --allowedTools "$2"
 """
 
 SANDBOX_DIR = DEVTOOLS / "scripts/agentvm/sandbox"
@@ -499,6 +497,10 @@ f="$HOME/work/$1.sandbox.jsonl"
 GUEST_TESTS = r"""
 set -eu
 cd "$HOME/work/$1"
+# After GUEST_COLLECT: its settings and index, so this is exactly the head.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+git reset -q --hard
+git clean -ffdxq
 [ -f uv.lock ] || exit 77
 exec sandbox-run uv run pytest -q
 """
@@ -507,16 +509,24 @@ GUEST_COLLECT = r"""
 set -eu
 id="$1"; branch="$2"; base_sha="$3"
 ws="$HOME/work/$id"
-# The agent could have planted hooks, an fsmonitor or another work tree in
-# .git/config.
-git() {
-    command git --git-dir="$ws/.git" --work-tree="$ws" \
-        -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
-}
+# git runs programs named in settings (hooks, filters, fsmonitor), and index
+# flags and excludes can hide a change. So before the first git call here, all
+# that the agent could have prepared is replaced: only objects and refs stay.
+if [ -L "$ws" ] || [ -L "$ws/.git" ] || [ ! -d "$ws/.git" ] \
+        || [ -e "$ws/.git/commondir" ]; then
+    echo "not a plain repository" >&2; exit 13
+fi
+rm -rf "$ws/.git/config" "$ws/.git/config.worktree" "$ws/.git/hooks" \
+    "$ws/.git/info" "$ws/.git/index"
+printf '[core]\n\trepositoryformatversion = 0\n\tbare = false\n' > "$ws/.git/config"
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+git() { command git --git-dir="$ws/.git" --work-tree="$ws" "$@"; }
 [ "$(git -C "$ws" symbolic-ref --short HEAD)" = "$branch" ] || {
     echo "HEAD is not on $branch" >&2; exit 10; }
-[ -z "$(git -C "$ws" status --porcelain)" ] || {
-    git -C "$ws" status --short >&2; echo "work tree not clean" >&2; exit 11; }
+git -C "$ws" read-tree HEAD
+status() { git -C "$ws" status --porcelain --untracked-files=all; }
+[ -z "$(status)" ] || {
+    status >&2; echo "work tree not clean" >&2; exit 11; }
 [ "$(git -C "$ws" rev-list --count "$base_sha..$branch")" -gt 0 ] || {
     echo "no commit on $branch" >&2; exit 12; }
 git -C "$ws" bundle create -q "$ws.out.bundle" "refs/heads/$branch" "^$base_sha"
