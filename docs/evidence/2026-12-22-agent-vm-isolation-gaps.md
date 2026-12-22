@@ -57,8 +57,29 @@ commands. It found that `--restore-vms --delete-user` deleted the disk of a VM i
 restored, when `~/.lima` already had that name or the VM was not in `AGENTVM_VMS`. The script now
 refuses to delete the user in that case. It also left the old `ssh.config` in a restored VM.
 
+## After the root install
+
+The owner ran `uninstall-host-filter.sh --restore-vms` and then `install-host-filter.sh`: both
+VMs went to `~/.lima` and back, and the filter is active. A first attempt was refused because
+the script took macOS's own processes of `_agentvm` (`cfprefsd`, `lsd`, `secd`) for running
+VMs; that is fixed. Plain `limactl` as `_agentvm` is no longer granted.
+
+`scripts/agentvm/prove-host-filter.sh`, one run per VM, guest nftables flushed as root:
+`RESULT: PASS` on claude-agent and on codex-agent. TCP to the LAN, the Mac and Tailscale is
+closed; ping to 192.168.1.1, 192.168.1.104, 192.168.1.100 and 1.1.1.1 is silent; github.com
+is open; the Anthropic and OpenAI APIs answer 401 and chatgpt.com 200; guest root is locked
+again at the end.
+
+The broker's own calls (`host_filter_active`, `guest_root_locked`, `LimaGuest.run`) worked
+against both VMs, with an answer from `claude -p` and from `codex exec`.
+
+## Broker timeouts
+
+`limactl` runs through sudo, and the owner may not signal root's sudo process. On claude-agent a
+guest command past its timeout made `run_capped` raise in its timer thread and wait for ever.
+After the fix the same check returned after 2.0 s (timeout) and 0.1 s (output over the limit).
+
 ## Not proven here
 
-- **The profile on claude-agent and codex-agent.** It needs the root install. The check is
-  `scripts/agentvm/prove-host-filter.sh claude-agent codex-agent` after it.
-- **Uninstall with real root.** pf, launchd and Directory Services are stubs in the test.
+- `uninstall-host-filter.sh --delete-user` with real root.
+- A whole bell card through both VMs after the change.

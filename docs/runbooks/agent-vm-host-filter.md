@@ -174,3 +174,7 @@ undo it.
   at all times.
 - Guest DNS resolves names through the Mac's resolver, including the LAN DNS on .104. Names
   of LAN hosts resolve, but connecting to them is blocked.
+- install works as root in the home of `_agentvm`. It ends the user's processes and refuses
+  links there first. Code that had escaped a VM and left a cron or at job as `_agentvm` could
+  still race it. After a suspected escape, delete the user and its home instead of
+  re-installing.
