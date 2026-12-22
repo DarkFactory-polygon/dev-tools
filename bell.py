@@ -58,6 +58,11 @@ FLEET_ROOT = Path("~/labs/DarkFactory-polygon/onedev-fleet")
 TRACKER_CMD = Path("~/.config/huly/huly-mcp.sh")
 QUEUE_STATUS = "Todo"
 ACTIVE = ("claimed", "authored", "reviewed", "rework")
+EVENTS = "events.jsonl"
+STEP_NAMES = {"claimed": "author", "authored": "review", "rework": "rework",
+              "reviewed": "merge"}  # fmt: skip
+# Why a card goes to its owner although nothing went wrong.
+PLANNED = ("no-merge-grant", "after-fix", "human-merge")
 # One fix round: the review budget is 1 full review + 1 targeted recheck.
 MAX_REWORK = 1
 MAX_FEEDBACK = 24 * 1024
@@ -163,6 +168,8 @@ class Bell:
     dry_run: bool = False
     now: Callable[[], float] = time.time
     started: list[str] = field(default_factory=list)
+    exit: int | None = None  # exit code of the last command of this step
+    why: str = ""  # reason slug of the step's outcome, for the journal
 
     # --- the tick --------------------------------------------------------
 
@@ -178,7 +185,7 @@ class Bell:
         try:
             while card.state in ACTIVE:
                 before = card.state
-                self._step(card)
+                self._journaled_step(card, report)
                 self._save(cards)
                 report.append(f"{card.ident}: {before} → {card.state} {card.note}")
                 if card.state == before:
@@ -207,6 +214,7 @@ class Bell:
             card = Card(ident, repo, title, attempt=attempt, task=text)
             cards[ident] = card
             self._save(cards)
+            self._journal(card, report, "claim", title=title)
             self.tracker.update(
                 self.cfg, ident, "In Progress",
                 f"bell: taken (attempt {attempt}); author `{self.cfg.author_vm}`,"
@@ -237,6 +245,38 @@ class Bell:
         return match[1]
 
     # --- steps -----------------------------------------------------------
+
+    def _journaled_step(self, card: Card, report: list[str]) -> None:
+        """One step, and its record in the journal, also when it raises."""
+        before, begun = card.state, self.now()
+        self.exit, self.why = None, ""
+        try:
+            self._step(card)
+        except (BellError, DoorbellError):
+            self.why = "bell-error"
+            raise
+        finally:
+            self._journal(
+                card, report, STEP_NAMES[before], state=card.state, exit=self.exit,
+                why=self.why, seconds=round(self.now() - begun), pr=card.pr,
+            )  # fmt: skip
+
+    def _journal(
+        self, card: Card, report: list[str], step: str, **facts: object
+    ) -> None:
+        """Append one record to `events.jsonl`, the input of `bell_metrics.py`.
+
+        The state file keeps only the last attempt of a card; this file keeps
+        all of them. It is never rewritten. A failed write stops no card.
+        """
+        at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.now()))
+        record = {"at": at, "card": card.ident, "repo": card.repo,
+                  "attempt": card.attempt, "step": step, **facts}  # fmt: skip
+        try:
+            with (self.state_file.parent / EVENTS).open("a") as out:
+                out.write(json.dumps(record) + "\n")
+        except OSError as err:
+            report.append(f"{card.ident}: journal not written: {err}")
 
     def _step(self, card: Card) -> None:
         if card.state == "claimed":
@@ -286,7 +326,7 @@ class Bell:
                 "--rework-pr", str(card.pr),
             ])  # fmt: skip
         if code == 3:
-            return self._owner(card, "fix round: the agent changed no file")
+            return self._owner(card, "fix round: the agent changed no file", "no-fix")
         if code != 0:
             return self._fail(card, f"fix round exit {code}")
         card.rework += 1
@@ -319,7 +359,8 @@ class Bell:
                              f"(fix round {card.rework + 1} of {MAX_REWORK}).")  # fmt: skip
         if code in (1, 6):
             why = "changes requested" if code == 1 else "review budget/stop rule"
-            return self._owner(card, f"review exit {code}: {why}")
+            slug = "changes-requested" if code == 1 else "review-budget"
+            return self._owner(card, f"review exit {code}: {why}", slug)
         if code == 4 and not self._expired(card):
             card.note = "head moved, retry next tick"
             return
@@ -343,13 +384,13 @@ class Bell:
                              "through the guard.")  # fmt: skip
         if code == 0 and not granted:
             return self._owner(card, "guard dry-run passed; the broker map does "
-                               f"not grant `merge` to `{author.name}`")  # fmt: skip
+                               f"not grant `merge` to `{author.name}`", "no-merge-grant")  # fmt: skip
         if code == 0:
             return self._owner(card, "guard dry-run passed after a fix round; "
                                "the targeted re-review saw only the fix commits, "
-                               "so the owner merges (`merge_after_fix`)")  # fmt: skip
+                               "so the owner merges (`merge_after_fix`)", "after-fix")  # fmt: skip
         if code == 3:
-            return self._owner(card, "guard: a human merges this one")
+            return self._owner(card, "guard: a human merges this one", "human-merge")
         if code == 2 and not self._expired(card):
             card.note = "guard: fact not established yet, retry next tick"
             return
@@ -357,8 +398,8 @@ class Bell:
 
     # --- outcomes --------------------------------------------------------
 
-    def _owner(self, card: Card, why: str) -> None:
-        card.state, card.note = "owner", why
+    def _owner(self, card: Card, why: str, slug: str) -> None:
+        card.state, card.note, self.why = "owner", why, slug
         self.tracker.label(self.cfg, card.ident, "owner")
         self._say(card, None, f"bell: owner needed for {self._pr_link(card)}: {why}.")
 
@@ -378,7 +419,8 @@ class Bell:
     def _call(
         self, argv: list[str], env: dict[str, str] | None = None
     ) -> tuple[int, str]:
-        return self.run(argv, env, STEP_TIMEOUT_S)
+        self.exit, out = self.run(argv, env, STEP_TIMEOUT_S)
+        return self.exit, out
 
     def _broker(self) -> list[str]:
         return [sys.executable, str(HERE / "agent_vm_broker.py")]

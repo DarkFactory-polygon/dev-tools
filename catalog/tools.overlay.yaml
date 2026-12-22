@@ -176,6 +176,14 @@ tools:
     status: active
     verified: true
     notes: node approval is a human act (DF-013); the finalize PR is merged by the agent
+  devtools:make:bell-metrics:
+    when: decide whether the bell may be piloted in one more repository
+    outputs: markdown on stdout; reads the bell journal, the broker log and card labels
+    side_effects: [read-only]
+    cost: free
+    authority: agent
+    status: active
+    verified: true
   devtools:make:bootstrap:
     when: install dependencies in every clone (uv sync, cargo build)
     outputs: virtualenvs and build artifacts in the clones
