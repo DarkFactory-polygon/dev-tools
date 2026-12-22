@@ -853,3 +853,25 @@ def test_the_suite_sees_only_the_returned_head(world: World) -> None:
     guest = LocalGuest(world.home, "commit")
     assert guest.run(b.GUEST_TESTS, ["t1"], None, 60).returncode == 0
     assert not (ws / "conftest.py").exists()
+
+
+def test_a_nested_repository_is_refused_before_git_enters_it(world: World) -> None:
+    ws = _task_repo(world)
+    ran = world.tmp / "ran"
+    _git("clone", "-q", str(world.origin), "nested", cwd=ws)
+    _git("add", "nested", cwd=ws)
+    _git("commit", "-q", "-m", "feat: nested", cwd=ws)
+    _git("config", "core.fsmonitor", f"touch {ran}; false", cwd=ws / "nested")
+    assert _collect(world).returncode == 14
+    assert not ran.exists()
+
+
+def test_a_replaced_commit_does_not_change_what_is_checked(world: World) -> None:
+    ws = _task_repo(world)
+    head = _git("rev-parse", "HEAD", cwd=ws).strip()
+    (ws / "README.md").write_text("shown instead\n")
+    _git("commit", "-q", "-am", "docs: other", cwd=ws)
+    other = _git("rev-parse", "HEAD", cwd=ws).strip()
+    _git("update-ref", "refs/heads/master", head, cwd=ws)
+    _git("replace", head, other, cwd=ws)
+    assert _collect(world).returncode == 11

@@ -498,7 +498,7 @@ GUEST_TESTS = r"""
 set -eu
 cd "$HOME/work/$1"
 # After GUEST_COLLECT: its settings and index, so this is exactly the head.
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1
 git reset -q --hard
 git clean -ffdxq
 [ -f uv.lock ] || exit 77
@@ -519,12 +519,18 @@ fi
 rm -rf "$ws/.git/config" "$ws/.git/config.worktree" "$ws/.git/hooks" \
     "$ws/.git/info" "$ws/.git/index"
 printf '[core]\n\trepositoryformatversion = 0\n\tbare = false\n' > "$ws/.git/config"
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1
 git() { command git --git-dir="$ws/.git" --work-tree="$ws" "$@"; }
 [ "$(git -C "$ws" symbolic-ref --short HEAD)" = "$branch" ] || {
     echo "HEAD is not on $branch" >&2; exit 10; }
 git -C "$ws" read-tree HEAD
-status() { git -C "$ws" status --porcelain --untracked-files=all; }
+# A nested repository has settings of its own, and git would run in it.
+if git -C "$ws" ls-files --stage | grep -q '^160000 '; then
+    echo "submodules are not allowed" >&2; exit 14
+fi
+status() {
+    git -C "$ws" status --porcelain --untracked-files=all --ignore-submodules=all
+}
 [ -z "$(status)" ] || {
     status >&2; echo "work tree not clean" >&2; exit 11; }
 [ "$(git -C "$ws" rev-list --count "$base_sha..$branch")" -gt 0 ] || {
@@ -565,8 +571,12 @@ set -eu
 rm -rf "$HOME/work/$1" "$HOME/work/$1.bundle" "$HOME/work/$1.out.bundle"
 rm -f "$HOME/work/$1.sandbox.jsonl"
 if command -v podman > /dev/null; then
-    export XDG_RUNTIME_DIR="/run/user/$(id -u)"
-    podman volume rm -f "df-deps-$1" > /dev/null 2>&1 || true
+    # As in sandbox-run: no podman setting of the agent.
+    empty=/usr/local/share/df-sandbox/home
+    env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$empty" \
+        XDG_CONFIG_HOME="$empty/.config" XDG_DATA_HOME="$HOME/.local/share" \
+        XDG_RUNTIME_DIR="/run/user/$(id -u)" \
+        podman volume rm -f "df-deps-$1" > /dev/null 2>&1 || true
 fi
 """
 
