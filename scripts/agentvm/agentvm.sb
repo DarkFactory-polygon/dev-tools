@@ -1,0 +1,10 @@
+; DarkFactory agent VMs: Seatbelt profile for limactl and the hostagent it starts.
+; pf cannot match ICMP by user, so a guest's ping is stopped here. Lima's network stack
+; forwards a guest's echo request through an unprivileged ICMP socket, which Seatbelt
+; treats as UDP to port 0. UDP is therefore limited to the ports a guest needs (DNS, NTP,
+; QUIC); other UDP and all ICMP are denied to every address, not only to the LAN.
+; TCP is not touched here: the pf anchor filters it by destination.
+(version 1)
+(allow default)
+(deny network-outbound (remote udp))
+(allow network-outbound (remote udp "*:53") (remote udp "*:123") (remote udp "*:443"))

@@ -89,8 +89,12 @@ BRANCH_RE = re.compile(r"agent/[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}")
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 MERGE_STRATEGY = "SQUASH_SOURCE_BRANCH_COMMITS"
 # The VMs run as the macOS user _agentvm, whose sockets the host pf anchor keeps off the
-# LAN (scripts/agentvm/, runbook docs/runbooks/agent-vm-host-filter.md).
-LIMACTL = ("sudo", "-n", "-u", "_agentvm", "-H", "/opt/homebrew/bin/limactl")
+# LAN (scripts/agentvm/, runbook docs/runbooks/agent-vm-host-filter.md). The wrapper runs
+# limactl under a Seatbelt profile that denies ICMP, which pf cannot match by user.
+LIMACTL = (
+    "sudo", "-n", "-u", "_agentvm", "-H",
+    "/usr/local/libexec/darkfactory/agentvm-limactl",
+)  # fmt: skip
 HOST_FILTER_STATUS = ("sudo", "-n", "/usr/local/libexec/darkfactory/agentvm-pf-status")
 GUEST_TOOLS = ",".join(
     [
@@ -411,6 +415,19 @@ def host_filter_active() -> bool:
     """Whether the host pf anchor that keeps the VMs off the LAN is loaded."""
     out = subprocess.run(list(HOST_FILTER_STATUS), capture_output=True, check=False)
     return out.returncode == 0
+
+
+def guest_root_locked(vm: str) -> bool:
+    """Whether the guest user of `limactl shell` can become `agent` and not root."""
+    script = "sudo -n -u agent true && ! sudo -n true 2>/dev/null && echo locked"
+    try:
+        out = subprocess.run(
+            [*LIMACTL, "shell", "--workdir", "/", vm, "sh", "-c", script],
+            stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=60,
+        )  # fmt: skip
+    except subprocess.TimeoutExpired:
+        return False
+    return out.returncode == 0 and out.stdout.strip() == b"locked"
 
 
 GUEST_PREPARE = r"""
@@ -1045,6 +1062,12 @@ def main(argv: list[str] | None = None) -> int:
             raise BrokerError(EXIT_REFUSED, "host network filter is not active")
         if not vm_running(args.vm):
             raise BrokerError(EXIT_REFUSED, f"VM {args.vm} is not running")
+        if not guest_root_locked(args.vm):
+            raise BrokerError(
+                EXIT_REFUSED,
+                f"guest root of {args.vm} is not locked"
+                " (scripts/agentvm/guest-root.sh lock)",
+            )
         broker = Broker(
             vms,
             args.fleet_root.expanduser(),

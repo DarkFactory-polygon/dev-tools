@@ -460,6 +460,38 @@ def test_no_vm_is_touched_without_the_host_filter(
     assert b.main([*argv, "--title", "t"]) == b.EXIT_REFUSED
 
 
+@pytest.mark.parametrize(
+    ("code", "stdout", "locked"),
+    [(0, b"locked\n", True), (1, b"", False), (0, b"", False)],
+)
+def test_guest_root_locked_needs_the_guests_answer(
+    monkeypatch: pytest.MonkeyPatch, code: int, stdout: bytes, locked: bool
+) -> None:
+    def fake(cmd: list[str], **_: Any) -> subprocess.CompletedProcess[bytes]:
+        assert tuple(cmd[: len(b.LIMACTL)]) == b.LIMACTL
+        return subprocess.CompletedProcess(cmd, code, stdout, b"")
+
+    monkeypatch.setattr(b.subprocess, "run", fake)
+    assert b.guest_root_locked("claude-agent") is locked
+
+
+def test_no_task_runs_in_a_vm_with_guest_root(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A VM left unlocked after maintenance is refused before the broker starts."""
+    monkeypatch.setattr(b, "load_map", lambda _: {})
+    monkeypatch.setattr(b, "host_filter_active", lambda: True)
+    monkeypatch.setattr(b, "vm_running", lambda _: True)
+    monkeypatch.setattr(b, "guest_root_locked", lambda _: False)
+    task = tmp_path / "t.md"
+    task.write_text("x")
+    argv = ["run-task", "--vm", "claude-agent", "--repo", "r", "--task-file", str(task)]
+    assert b.main([*argv, "--title", "t"]) == b.EXIT_REFUSED
+    assert "guest root" in capsys.readouterr().err
+
+
 def _opened(world: World) -> tuple[str, str]:
     """Run a task and register its PR #9 with the fake forge."""
     broker, _ = world.broker()

@@ -57,6 +57,7 @@ launchctl bootout system "$PLIST" 2>/dev/null || true
 rm -f "$PLIST"
 pfctl -q -a "$ANCHOR" -F all 2>/dev/null || true
 rm -f /etc/sudoers.d/darkfactory-agentvm /usr/local/etc/darkfactory/agentvm.pf.conf \
+  /usr/local/etc/darkfactory/agentvm.sb /usr/local/libexec/darkfactory/agentvm-limactl \
   /usr/local/libexec/darkfactory/agentvm-pf-apply /usr/local/libexec/darkfactory/agentvm-pf-status
 echo "filter removed"
 
@@ -65,11 +66,16 @@ if [ $restore -eq 1 ]; then
     src="$VM_HOME/.lima/$vm" dst="$OWNER_HOME/.lima/$vm"
     [ -d "$src" ] || continue
     [ -e "$dst" ] && { echo "$dst exists, $vm left in $src" >&2; continue; }
-    mv "$src" "$dst"; rm -f "$dst"/*.sock "$dst"/*.pid; safe_chown "$OWNER:staff" "$dst"
+    mv "$src" "$dst"; rm -f "$dst"/*.sock "$dst"/*.pid "$dst"/ssh.config; safe_chown "$OWNER:staff" "$dst"
     echo "$vm restored to $dst"
   done
 fi
 if [ $delete_user -eq 1 ]; then
+  # A VM left here (name taken in ~/.lima, or not in VMS) would lose its disk with the home.
+  for left in "$VM_HOME"/.lima/*/lima.yaml; do
+    [ -e "$left" ] || continue
+    echo "user $VM_USER kept: ${left%/lima.yaml} was not restored" >&2; exit 1
+  done
   rm -rf "$VM_HOME"; dscl . -delete "/Users/$VM_USER"; dscl . -delete "/Groups/$VM_USER"
   echo "user $VM_USER deleted"
 fi

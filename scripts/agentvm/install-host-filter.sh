@@ -73,9 +73,11 @@ if ! dscl . -read "/Users/$VM_USER" >/dev/null 2>&1; then
 fi
 install -d -o "$VM_USER" -g "$VM_USER" -m 700 "$VM_HOME" "$VM_HOME/.lima"
 
-echo "2/5 pf anchor com.apple/250.DarkFactoryAgentVM + apply/status helpers"
+echo "2/5 pf anchor com.apple/250.DarkFactoryAgentVM, Seatbelt profile (no ICMP), helpers"
 install -d -o root -g wheel -m 755 /usr/local/etc/darkfactory /usr/local/libexec/darkfactory
 install -o root -g wheel -m 644 "$HERE/agentvm.pf.conf" /usr/local/etc/darkfactory/agentvm.pf.conf
+install -o root -g wheel -m 644 "$HERE/agentvm.sb" /usr/local/etc/darkfactory/agentvm.sb
+install -o root -g wheel -m 755 "$HERE/limactl-sandboxed.sh" /usr/local/libexec/darkfactory/agentvm-limactl
 install -o root -g wheel -m 755 "$HERE/pf-apply.sh" /usr/local/libexec/darkfactory/agentvm-pf-apply
 install -o root -g wheel -m 755 "$HERE/pf-status.sh" /usr/local/libexec/darkfactory/agentvm-pf-status
 
@@ -111,7 +113,7 @@ YAML
 done
 safe_chown "$VM_USER:$VM_USER" "$VM_HOME/.lima"
 
-echo "5/5 sudoers: $OWNER may run limactl as $VM_USER and read the filter state"
+echo "5/5 sudoers: $OWNER may run the sandboxed limactl as $VM_USER and read the filter state"
 tmp=$(mktemp)
 sed "s/@OWNER@/$OWNER/" "$HERE/sudoers.in" > "$tmp"
 visudo -cf "$tmp" >/dev/null
@@ -121,4 +123,5 @@ rm -f "$tmp"
 
 echo
 /usr/local/libexec/darkfactory/agentvm-pf-status >/dev/null && echo "filter active" || { echo "filter NOT active" >&2; exit 1; }
-echo "Start a VM with: sudo -u $VM_USER -H $LIMACTL start claude-agent"
+echo "Start a VM with: sudo -u $VM_USER -H /usr/local/libexec/darkfactory/agentvm-limactl start claude-agent"
+echo "Then, as $OWNER, take root away from the guests: scripts/agentvm/guest-root.sh lock $VMS"
