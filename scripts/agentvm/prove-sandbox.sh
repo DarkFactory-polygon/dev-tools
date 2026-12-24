@@ -30,14 +30,31 @@ check "ignored files stay out"               fail test -e hidden.key
 check "the home of agent is not there"       fail test -e "$HOME"
 check "it does not run as agent or root"     0    sh -c "test \$(id -u) = 1000 && grep -Eq \"^ *0 +$(id -u) +1$\" /proc/self/uid_map"
 check "no interface but loopback"            0    sh -c "test \"\$(ls /sys/class/net)\" = lo"
-check "no internet"                          fail python3.13 -c "import socket; socket.create_connection((\"1.1.1.1\", 443), 5)"
+# Exit 0 only if the connection was tried and failed: a probe that cannot start
+# is no proof.
+refused="import socket, sys
+try:
+    socket.create_connection((sys.argv[1], int(sys.argv[2])), 5)
+except OSError:
+    sys.exit(0)
+sys.exit(1)"
+check "no internet"                          0    uv run -q --no-cache --no-project python -c "$refused" 1.1.1.1 443
 check "no DNS"                               fail getent hosts pypi.org
-check "no way to the VM"                     fail python3.13 -c "import socket; socket.create_connection((\"192.168.5.15\", 22), 5)"
+check "no way to the VM"                     0    uv run -q --no-cache --no-project python -c "$refused" 192.168.5.15 22
 check "no capability"                        0    grep -q "^CapEff:.0000000000000000$" /proc/self/status
 check "no new privileges"                    0    grep -q "^NoNewPrivs:.1$" /proc/self/status
 check "the root file system is read-only"    fail touch /usr/x
-check "memory is limited"                    fail python3.13 -c "b = bytearray(3 << 30)"
+check "memory is limited"                    137  uv run -q --no-cache --no-project python -c "b = bytearray(3 << 30)"
 check "processes are limited"                0    sh -c "test \$(cat /sys/fs/cgroup/pids.max) = 512"
+# A child that ends before its own child leaves an orphan to process 1.
+orphans="import os
+for _ in range(600):
+    child = os.fork()
+    if child == 0:
+        os.fork()
+        os._exit(0)
+    assert os.waitpid(child, 0)[1] == 0"
+check "ended processes do not use up the limit" 0 uv run -q --no-cache --no-project python -c "$orphans"
 check "CPU is limited"                       0    sh -c "test \"\$(cat /sys/fs/cgroup/cpu.max)\" = \"200000 100000\""
 SANDBOX_LIMIT_S=5 check "time is limited"    124  sleep 60
 check "a write in the sandbox"               0    sh -c "echo changed > tracked.txt; rm new.txt"
