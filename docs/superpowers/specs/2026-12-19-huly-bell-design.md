@@ -84,6 +84,15 @@ a card comment. The tracker status follows the coarse state.
 | `owner` | guard exit 3, review exit 1 after the fix round or 6, fix round with no commit | In Progress, label `owner` | — (owner acts) |
 | `failed` | any other exit, or a step past its deadline | Backlog | — (owner re-queues) |
 
+A pull request that someone merged by hand while the merge step was waiting
+ends the card too (since 2026-12-24, DFY-44: the bell retried it until the
+deadline and took no other card). The guard still answers exit 2, and prints
+`already merged: <slug>#<N> head <sha>`. At the reviewed head the card becomes
+`owner` with status Done and no label: planned (`after-fix`,
+`no-merge-grant`) where the owner was to merge anyway, else `merged-by-hand`,
+an unplanned human. At any other head it is `owner` with the label
+(`merged-other-head`).
+
 Retries: merge exit 2 ("fact not established yet", e.g. the required build
 still runs) and review exit 4 ("head moved") are retried on later ticks
 until the card is 3 h past `authored`; then `failed`. Every other exit
