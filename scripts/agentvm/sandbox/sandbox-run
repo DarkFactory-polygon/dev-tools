@@ -101,7 +101,9 @@ git init -q -b master; git add -A; git commit -q --allow-empty -m snapshot
 exec "$@" < /dev/null'
 
 start=$(date +%s)
-tree | pod run --rm -i --pull=never --network=none --read-only --cap-drop=all \
+# --init reaps what a command leaves behind (git detaches its maintenance):
+# as zombies these would use up the process limit.
+tree | pod run --rm --init -i --pull=never --network=none --read-only --cap-drop=all \
     --security-opt=no-new-privileges --user 1000:1000 --http-proxy=false \
     --memory=2g --memory-swap=2g --cpus=2 --pids-limit=512 \
     --tmpfs /tmp:rw,exec,size=1g,mode=1777 --timeout "$LIMIT_S" \

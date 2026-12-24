@@ -21,7 +21,7 @@ pod() {
 IMAGE=$(cat "$SHARE/image-id") || exit 1
 pod volume create "df-deps-$1" > /dev/null || exit 1
 # shellcheck disable=SC2016  # expanded in the container
-pod run --rm -i --pull=never --read-only --cap-drop=all \
+pod run --rm --init -i --pull=never --read-only --cap-drop=all \
     --security-opt=no-new-privileges --user 1000:1000 --http-proxy=false \
     --memory=2g --memory-swap=2g --cpus=2 --pids-limit=512 \
     --tmpfs /tmp:rw,exec,size=1g,mode=1777 --timeout 600 \
