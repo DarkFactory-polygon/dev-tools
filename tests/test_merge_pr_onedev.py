@@ -238,6 +238,17 @@ def test_closed_pull_request(mf: MergeFleet) -> None:
     res = mf.merge()
     assert res.returncode == 2
     assert "is not open" in res.stderr
+    # The bell reads this line (bell.ALREADY_MERGED).
+    assert res.stdout == f"already merged: {PROJECT}#7 head {mf.head_sha}\n"
+    assert "/31/merge" not in mf.curl_calls()
+
+
+def test_discarded_pull_request_is_not_called_merged(mf: MergeFleet) -> None:
+    mf.ready(pr=dict(mf.state()["pr"], status="DISCARDED"))
+    res = mf.merge()
+    assert res.returncode == 2
+    assert "is not open" in res.stderr
+    assert "already merged" not in res.stdout
 
 
 def test_strategy_must_match_the_pull_request(mf: MergeFleet) -> None:

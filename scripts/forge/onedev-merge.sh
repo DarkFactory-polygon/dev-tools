@@ -202,6 +202,11 @@ belongs to '$login', expected '$REVIEW_LOGIN' — wrong account"
     set -- $odm_facts
     [ $# -eq 5 ] || die 2 "PR facts of ${slug}#${pr} incomplete: $odm_facts"
     odm_id="$1"; odm_status="$2"; odm_base="$3"; odm_submitter="$4"
+    # For the bell: a pull request merged by someone else, and at which head.
+    # Only a fact on stdout; the exit code stays 2 and nothing is merged.
+    if [ "$odm_status" = "MERGED" ] && odm_merged=$(od_head "$odm_id"); then
+        echo "already merged: ${slug}#${pr} head $odm_merged"
+    fi
     [ "$odm_status" = "OPEN" ] || die 2 "PR ${slug}#${pr} is not open \
 (status=$odm_status)"
     [ "$5" = "$odm_strategy" ] || die 2 "PR ${slug}#${pr}: merge strategy on \

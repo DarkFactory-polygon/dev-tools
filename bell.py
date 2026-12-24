@@ -71,6 +71,8 @@ RETRY_WINDOW_S = 3 * 3600
 STEP_TIMEOUT_S = 45 * 60
 MAX_DESCRIPTION = 64 * 1024
 MARKER = re.compile(r"\[onedev://([A-Za-z0-9][A-Za-z0-9._-]{0,99})\]")
+# The guard's stdout line about a pull request it did not merge itself.
+ALREADY_MERGED = re.compile(r"^already merged: \S+ head ([0-9a-f]{40})$", re.MULTILINE)
 OPENED = re.compile(r"task (\S+): pull request #([0-9]+) opened")
 CONFIG_KEYS = {"project", "label", "creators", "repos", "author_vm", "review_vm"}
 OPTIONAL_KEYS = {"merge_after_fix"}
@@ -377,7 +379,9 @@ class Bell:
             str(card.pr), "--squash", "--delete-branch",
             "--expect-head", card.head, *([] if real else ["--dry-run"]),
         ]  # fmt: skip
-        code, _ = self._call(argv, env)
+        code, out = self._call(argv, env)
+        if code == 2 and (merged := ALREADY_MERGED.search(out)):
+            return self._merged_by_hand(card, merged[1], real)
         if code == 0 and real:
             card.state, card.note = "merged", ""
             return self._say(card, "Done", f"bell: {self._pr_link(card)} merged "
@@ -397,6 +401,25 @@ class Bell:
         self._fail(card, f"merge step exit {code}")
 
     # --- outcomes --------------------------------------------------------
+
+    def _merged_by_hand(self, card: Card, head: str, real: bool) -> None:
+        """Someone else merged the pull request while the guard was waiting.
+
+        The merge is the owner's planned part only where the bell would have
+        handed it over anyway and the reviewed head is what was merged; any
+        other merge by hand is an unplanned human in the metrics.
+        """
+        if head != card.head:
+            return self._owner(
+                card, f"merged by hand at `{head[:12]}`, but the review approved "
+                f"`{card.head[:12]}`", "merged-other-head")  # fmt: skip
+        if real:
+            self.why = "merged-by-hand"
+        else:
+            self.why = "after-fix" if card.rework else "no-merge-grant"
+        card.state, card.note = "owner", "already merged by hand"
+        self._say(card, "Done", f"bell: {self._pr_link(card)} was already merged "
+                  f"by hand at the reviewed head `{head[:12]}`.")  # fmt: skip
 
     def _owner(self, card: Card, why: str, slug: str) -> None:
         card.state, card.note, self.why = "owner", why, slug

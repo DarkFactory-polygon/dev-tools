@@ -11,6 +11,7 @@ import pytest
 
 import bell as bl
 from agent_vm_broker import VmEntry
+from bell_metrics import build_cards
 
 HEAD = "b" * 40
 OWNER = "owner@example.com"
@@ -78,6 +79,7 @@ class FakeRun:
         self.reviews: list[int] = []
         self.tasks: list[str] = []
         self.codes["rework"] = 0
+        self.guard_says = ""
 
     def __call__(
         self, argv: list[str], env: dict[str, str] | None, timeout: int
@@ -100,7 +102,7 @@ class FakeRun:
                 out = Path(argv[argv.index("--verdict-out") + 1])
                 out.write_text("blocker: the line is wrong")
             return code, ""
-        return self.codes["merge"], ""
+        return self.codes["merge"], self.guard_says
 
 
 def _bell(tmp_path: Path, tracker: FakeTracker, run: FakeRun, merge: bool = False,
@@ -185,6 +187,40 @@ def test_guard_pending_build_waits_then_resumes(tmp_path: Path) -> None:
     tracker.rows = []  # card is In Progress now, no longer queued
     _bell(tmp_path, tracker, run, merge=True).tick()
     assert _state(tmp_path)["DFY-7"]["state"] == "merged"
+
+
+@pytest.mark.parametrize(
+    ("reviews", "grant", "merged", "why", "status", "autonomous"),
+    [
+        ([1, 0], True, HEAD, "after-fix", "Done", True),  # DFY-44
+        ([0], False, HEAD, "no-merge-grant", "Done", True),
+        ([0], True, HEAD, "merged-by-hand", "Done", False),
+        ([1, 0], True, "c" * 40, "merged-other-head", None, False),
+    ],
+)
+def test_pull_request_merged_by_hand_ends_the_card(
+    tmp_path: Path, reviews: list[int], grant: bool, merged: str, why: str,
+    status: str | None, autonomous: bool,
+) -> None:  # fmt: skip
+    """DFY-44: merged while the guard waited, it was retried to the deadline."""
+    tracker = FakeTracker([_row()])
+    run = FakeRun(tmp_path / "log.jsonl", merge=2)
+    run.reviews = reviews
+    _bell(tmp_path, tracker, run, merge=grant).tick()
+    assert _state(tmp_path)["DFY-7"]["state"] == "reviewed"
+    run.guard_says = f"already merged: org/kit#12 head {merged}\n"
+    tracker.rows, tracker.events = [], []
+    _bell(tmp_path, tracker, run, merge=grant).tick()
+    assert _state(tmp_path)["DFY-7"]["state"] == "owner"
+    assert _events(tmp_path)[-1]["why"] == why
+    assert tracker.events[-1][1] == status
+    labelled = ("DFY-7", "label:owner", "") in tracker.events
+    assert labelled == (merged != HEAD)
+    card = build_cards(_events(tmp_path), [])[0]
+    assert (card.autonomous, card.infra) == (autonomous, 0)
+    calls = len(run.calls)
+    _bell(tmp_path, tracker, run, merge=grant).tick()
+    assert len(run.calls) == calls, "the ended card is not tried again"
 
 
 def test_requeued_card_gets_a_new_attempt(tmp_path: Path) -> None:
