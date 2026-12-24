@@ -48,13 +48,14 @@ def rule(paths: str, reviewers: str = "user(owner)") -> dict:
 # --- the shipped list ------------------------------------------------------
 
 
-def test_shipped_list_names_both_pilot_repositories() -> None:
+def test_shipped_list_names_every_repository_of_the_bell() -> None:
     assert "src/discovery/contract/**" in cp.load_patterns("discovery")
     assert "gate_check.py" in cp.load_patterns("discovery-toolkit")
+    assert "profiles/**" in cp.load_patterns("steward")
 
 
 def test_shipped_list_protects_the_gates_in_every_repository() -> None:
-    for repo in ("discovery", "discovery-toolkit"):
+    for repo in ("discovery", "discovery-toolkit", "steward"):
         hits = cp.matching(
             [".onedev-buildspec.yml", ".github/workflows/python.yml", "README.md"],
             cp.load_patterns(repo),
@@ -136,7 +137,7 @@ def test_git_quoted_name_does_not_match_by_line(
 def test_unlisted_repository_is_an_error_not_a_clean_answer(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    code, out, err = run(capsys, "match", "steward", "anything.py")
+    code, out, err = run(capsys, "match", "no-such-repo", "anything.py")
     assert (code, out) == (2, "")
     assert "unknown" in err
 

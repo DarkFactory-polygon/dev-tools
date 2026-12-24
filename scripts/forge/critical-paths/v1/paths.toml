@@ -49,3 +49,28 @@ paths = [
     ".github/workflows/**",
     ".github/CODEOWNERS",
 ]
+
+[repo.steward]
+paths = [
+    # Contracts other repositories vendor, and the pinned copies of theirs.
+    "contracts/**",
+    "src/steward/_vendor/**",
+    "tests/contract/**",
+    # Governance data: policies, roles, authority, gate profiles.
+    "profiles/**",
+    # Decide whose merge or approval counts.
+    "src/steward/approvalfacts/**",
+    "src/steward/gatecheck/approval.py",
+    "src/steward/roleassignments.py",
+    "src/steward/roles.py",
+    "scripts/collect_approval_facts.py",
+    # The review kit other repositories vendor, and the cases it is judged on.
+    "scripts/review/**",
+    ".github/codex/**",
+    ".github/hooks/**",
+    "eval/corpus/**",
+    # The gates themselves.
+    ".onedev-buildspec.yml",
+    ".github/workflows/**",
+    ".github/CODEOWNERS",
+]
