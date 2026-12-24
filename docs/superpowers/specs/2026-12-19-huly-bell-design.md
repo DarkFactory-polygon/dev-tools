@@ -89,7 +89,7 @@ ends the card too (since 2026-12-24, DFY-44: the bell retried it until the
 deadline and took no other card). The guard still answers exit 2, and prints
 `already merged: <slug>#<N> head <sha>`. At the reviewed head the card becomes
 `owner` with status Done and no label: planned (`after-fix`,
-`no-merge-grant`) where the owner was to merge anyway, else `merged-by-hand`,
+`no-merge-grant`, `manual-repo`) where the owner was to merge anyway, else `merged-by-hand`,
 an unplanned human. At any other head it is `owner` with the label
 (`merged-other-head`).
 
@@ -120,8 +120,8 @@ file, with argv lists (no shell):
 3. **Merge:** `scripts/forge/onedev-merge.sh <repo> <N> --squash
    --delete-branch --expect-head <reviewed head>` with
    `MERGE_ONEDEV_ENV` = the author VM's `onedev_env` from the broker map.
-   The bell merges for real **only if the map grants `merge` to the author
-   VM** (`may = [..., "merge"]`, owner-edited); otherwise it runs the same
+   The bell merges for real **only if the repository is in
+   `auto_merge_repos` and the map grants `merge` to the author VM** (`may = [..., "merge"]`, owner-edited); otherwise it runs the same
    call with `--dry-run`, records the outcome and hands the card to the
    owner. Critical paths and the human-review rule stay in the guard: exit
    3 is "the owner merges this one".
@@ -165,6 +165,13 @@ repos = ["discovery-toolkit"]
 author_vm = "claude-agent"
 review_vm = "codex-agent"
 ```
+
+`auto_merge_repos` (optional, since 2026-12-24) lists the repositories the
+bell may merge itself. The map's `merge` is a right of the VM, not of a
+repository, so without this list a repository added to `repos` would be merged
+automatically from its first card. The default is `discovery` and
+`discovery-toolkit`. In any other one the guard runs with `--dry-run` and the
+card goes to the owner (`manual-repo`, a planned human in the metrics).
 
 ## 9. Open questions for the owner
 
