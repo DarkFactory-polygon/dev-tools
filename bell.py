@@ -11,7 +11,8 @@ Each step is one call of an existing entry point, run on the host:
 * author: `agent_vm_broker.py run-task --vm <author_vm>` (PR as its account);
 * review: `agent_vm_broker.py review --vm <review_vm>`;
 * merge:  `scripts/forge/onedev-merge.sh` as the author VM's account, for
-  real only when the broker map grants that VM `merge`, else `--dry-run`
+  real only when the broker map grants that VM `merge` and the repository
+  is in `auto_merge_repos`, else `--dry-run`
   and the card goes to the owner.
 
 A card is queued when it is in project `project`, status `Todo`, carries
@@ -62,7 +63,7 @@ EVENTS = "events.jsonl"
 STEP_NAMES = {"claimed": "author", "authored": "review", "rework": "rework",
               "reviewed": "merge"}  # fmt: skip
 # Why a card goes to its owner although nothing went wrong.
-PLANNED = ("no-merge-grant", "after-fix", "human-merge")
+PLANNED = ("no-merge-grant", "manual-repo", "after-fix", "human-merge")
 # One fix round: the review budget is 1 full review + 1 targeted recheck.
 MAX_REWORK = 1
 MAX_FEEDBACK = 24 * 1024
@@ -75,7 +76,10 @@ MARKER = re.compile(r"\[onedev://([A-Za-z0-9][A-Za-z0-9._-]{0,99})\]")
 ALREADY_MERGED = re.compile(r"^already merged: \S+ head ([0-9a-f]{40})$", re.MULTILINE)
 OPENED = re.compile(r"task (\S+): pull request #([0-9]+) opened")
 CONFIG_KEYS = {"project", "label", "creators", "repos", "author_vm", "review_vm"}
-OPTIONAL_KEYS = {"merge_after_fix"}
+OPTIONAL_KEYS = {"merge_after_fix", "auto_merge_repos"}
+# Where the bell may merge if `bell.toml` does not say. A new repository is
+# merged by its owner until someone names it here or there.
+AUTO_MERGE_REPOS = frozenset({"discovery", "discovery-toolkit"})
 
 Run = Callable[[list[str], dict[str, str] | None, int], tuple[int, str]]
 
@@ -113,6 +117,8 @@ class Config:
     # A targeted re-review sees only the fix commits: by default the owner
     # merges a pull request that needed a fix round (spec §11).
     merge_after_fix: bool = False
+    # Elsewhere the guard only runs dry and the owner merges.
+    auto_merge_repos: frozenset[str] = AUTO_MERGE_REPOS
 
 
 @dataclass
@@ -371,7 +377,8 @@ class Bell:
     def _merge(self, card: Card) -> None:
         author = self.vms_map[self.cfg.author_vm]
         granted = "merge" in author.may
-        real = granted and (card.rework == 0 or self.cfg.merge_after_fix)
+        auto = card.repo in self.cfg.auto_merge_repos
+        real = granted and auto and (card.rework == 0 or self.cfg.merge_after_fix)
         env = {**os.environ, "MERGE_ONEDEV_ENV": str(author.onedev_env),
                "FLEET_ROOT": str(self.fleet_root)}  # fmt: skip
         argv = [
@@ -389,6 +396,9 @@ class Bell:
         if code == 0 and not granted:
             return self._owner(card, "guard dry-run passed; the broker map does "
                                f"not grant `merge` to `{author.name}`", "no-merge-grant")  # fmt: skip
+        if code == 0 and not auto:
+            return self._owner(card, "guard dry-run passed; the owner merges in "
+                               f"`{card.repo}` (`auto_merge_repos`)", "manual-repo")  # fmt: skip
         if code == 0:
             return self._owner(card, "guard dry-run passed after a fix round; "
                                "the targeted re-review saw only the fix commits, "
@@ -416,7 +426,9 @@ class Bell:
         if real:
             self.why = "merged-by-hand"
         else:
-            self.why = "after-fix" if card.rework else "no-merge-grant"
+            auto = card.repo in self.cfg.auto_merge_repos
+            grant = "no-merge-grant" if auto else "manual-repo"
+            self.why = "after-fix" if card.rework else grant
         card.state, card.note = "owner", "already merged by hand"
         self._say(card, "Done", f"bell: {self._pr_link(card)} was already merged "
                   f"by hand at the reviewed head `{head[:12]}`.")  # fmt: skip
@@ -650,10 +662,13 @@ def load_config(path: Path) -> Config:
     if not all(isinstance(v, list) and v and all(isinstance(x, str) for x in v)
                for v in lists.values()):  # fmt: skip
         raise BellError(f"config {path}: creators and repos are lists of strings")
+    auto = raw.get("auto_merge_repos", sorted(AUTO_MERGE_REPOS))
+    if not isinstance(auto, list) or not all(isinstance(x, str) for x in auto):
+        raise BellError(f"config {path}: auto_merge_repos is a list of strings")
     return Config(
         str(raw["project"]), str(raw["label"]), frozenset(raw["creators"]),
         frozenset(raw["repos"]), str(raw["author_vm"]), str(raw["review_vm"]),
-        bool(raw.get("merge_after_fix", False)),
+        bool(raw.get("merge_after_fix", False)), frozenset(auto),
     )  # fmt: skip
 
 

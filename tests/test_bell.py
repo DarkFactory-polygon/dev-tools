@@ -19,7 +19,8 @@ OWNER = "owner@example.com"
 
 def _cfg() -> bl.Config:
     return bl.Config("DFY", "bell", frozenset({OWNER}), frozenset({"kit"}),
-                     "claude-agent", "codex-agent")  # fmt: skip
+                     "claude-agent", "codex-agent",
+                     auto_merge_repos=frozenset({"kit"}))  # fmt: skip
 
 
 def _map(merge: bool) -> dict[str, VmEntry]:
@@ -436,3 +437,60 @@ def test_a_journal_that_cannot_be_written_stops_no_card(tmp_path: Path) -> None:
     report = _bell(tmp_path, FakeTracker([_row()]), run, merge=True).tick()
     assert _state(tmp_path)["DFY-7"]["state"] == "merged"
     assert any("journal not written" in line for line in report)
+
+
+@pytest.mark.parametrize(
+    ("reviews", "why"), [([0], "manual-repo"), ([1, 0], "after-fix")]
+)
+def test_a_repository_not_named_for_merging_goes_to_its_owner(
+    tmp_path: Path, reviews: list[int], why: str
+) -> None:
+    """The map's `merge` is the VM's right, so it must not reach a new repository."""
+    tracker = FakeTracker([_row()])
+    run = FakeRun(tmp_path / "log.jsonl", merge=2)
+    run.reviews = reviews
+    bell = _bell(tmp_path, tracker, run, merge=True)
+    bell.cfg = bl.Config(
+        **{
+            **vars(bell.cfg),
+            "auto_merge_repos": bl.AUTO_MERGE_REPOS,
+            "merge_after_fix": False,
+        }
+    )
+    bell.tick()
+    assert "--dry-run" in run.calls[-1][0], "a waiting build changes nothing"
+    if reviews == [0]:
+        run.codes["merge"] = 0
+        bell.tick()
+        assert "--dry-run" in run.calls[-1][0]
+        assert ("DFY-7", "label:owner", "") in tracker.events
+    else:
+        run.guard_says = f"already merged: org/kit#12 head {HEAD}\n"
+        bell.tick()
+    assert _state(tmp_path)["DFY-7"]["state"] == "owner"
+    assert _events(tmp_path)[-1]["why"] == why
+    assert build_cards(_events(tmp_path), [])[0].autonomous
+
+
+CONFIG = """
+project = "DFY"
+label = "bell"
+creators = ["owner@example.com"]
+repos = ["discovery", "steward"]
+author_vm = "claude-agent"
+review_vm = "codex-agent"
+"""
+
+
+def test_a_new_repository_is_not_merged_unless_the_config_says_so(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "bell.toml"
+    path.write_text(CONFIG)
+    assert bl.load_config(path).auto_merge_repos == {"discovery", "discovery-toolkit"}
+    path.write_text(CONFIG + "auto_merge_repos = []\n")
+    assert bl.load_config(path).auto_merge_repos == frozenset()
+    for wrong in ('"steward"', "[1]", "true"):
+        path.write_text(CONFIG + f"auto_merge_repos = {wrong}\n")
+        with pytest.raises(bl.BellError, match="auto_merge_repos"):
+            bl.load_config(path)
