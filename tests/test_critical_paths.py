@@ -63,6 +63,22 @@ def test_shipped_list_protects_the_gates_in_every_repository() -> None:
         assert hits == [".onedev-buildspec.yml", ".github/workflows/python.yml"]
 
 
+def test_shipped_list_protects_the_code_that_decides_a_gate_of_steward() -> None:
+    gates = [
+        "src/steward/gatecheck/checks.py",
+        "src/steward/gatecheck/approval.py",
+        "src/steward/riskclassify/classify.py",
+        "src/steward/verdicts/emitter.py",
+        "src/steward/charter.py",
+        "src/steward/gatecatalog.py",
+        "src/steward/graph.py",
+        "src/steward/meta.py",
+        "src/steward/compile/decomposition.py",
+    ]
+    ordinary = ["src/steward/compile/cli.py", "tests/gatecheck/test_cli.py"]
+    assert cp.matching([*gates, *ordinary], cp.load_patterns("steward")) == gates
+
+
 # --- matcher ---------------------------------------------------------------
 
 
