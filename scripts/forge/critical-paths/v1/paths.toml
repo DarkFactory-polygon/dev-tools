@@ -60,10 +60,19 @@ paths = [
     "profiles/**",
     # Decide whose merge or approval counts.
     "src/steward/approvalfacts/**",
-    "src/steward/gatecheck/approval.py",
     "src/steward/roleassignments.py",
     "src/steward/roles.py",
     "scripts/collect_approval_facts.py",
+    # Decide the outcome of a gate: the checks, the risk tier, the verdict
+    # record, and what they read the profile and the frontmatter with.
+    "src/steward/gatecheck/**",
+    "src/steward/riskclassify/**",
+    "src/steward/verdicts/**",
+    "src/steward/charter.py",
+    "src/steward/gatecatalog.py",
+    "src/steward/graph.py",
+    "src/steward/meta.py",
+    "src/steward/compile/decomposition.py",
     # The review kit other repositories vendor, and the cases it is judged on.
     "scripts/review/**",
     ".github/codex/**",
