@@ -147,6 +147,10 @@ branch, no tags, no refs outside `refs/heads/<branch>`) before pushing.
   container with a network. It gets the tree of the merged base from the host,
   in a fix round too, never the agent's branch. So a card that adds a
   dependency cannot test with it; the required build still does.
+- The image also has Rust 1.85, clippy and rustfmt, for a Python package with a
+  compiled part (prograph). `sandbox-deps` fetches the crates and compiles the
+  base branch once; `sandbox-run` compiles the changed code offline. Cargo needs
+  the interpreter of the environment: `sandbox-run uv run cargo test`.
 - After the agent, the broker runs `uv run pytest -q` in the same sandbox on the
   returned head and logs the result (`tests`), next to the author's own runs
   (`author-runs`, from a file the agent could write). A red suite does not stop

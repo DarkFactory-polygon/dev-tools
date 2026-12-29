@@ -1,18 +1,31 @@
 # The image of `sandbox-run`: uv, git and the interpreters our repositories
 # support. No login and no repository code goes in. Built in the VM by
 # scripts/agentvm/install-sandbox.sh.
+FROM docker.io/library/rust:1.85.1-slim-bookworm@sha256:9f841bbe9e7d8e37ceb96ed907265a3a0df7f44e3737d0b100e7907a679acb36 AS rust
 # trixie and not bookworm: the review kit needs `git check-attr --source`
 # (git 2.40) and jq, and the suite of a repository that carries it tests it.
 FROM ghcr.io/astral-sh/uv:trixie-slim@sha256:0b87012c8205662b20c0bd21ac93d06455e7b1d44a2c9a07ff41c02c397ce7c8
 RUN apt-get update -qq \
-    && apt-get install -y -qq --no-install-recommends git jq >/dev/null \
+    && apt-get install -y -qq --no-install-recommends git jq \
+        ca-certificates gcc libc6-dev >/dev/null \
     && rm -rf /var/lib/apt/lists/*
 ENV UV_PYTHON_INSTALL_DIR=/opt/python
-RUN uv python install 3.11 3.12 3.13 && chmod -R a+rX /opt/python
+# ldconfig: a Rust test binary of an extension module loads libpython.
+RUN uv python install 3.11 3.12 3.13 && chmod -R a+rX /opt/python \
+    && printf '%s\n' /opt/python/cpython-*/lib > /etc/ld.so.conf.d/python.conf \
+    && ldconfig
+# Rust, for a package with a compiled part (prograph). RUSTUP_TOOLCHAIN overrides
+# the repository's rust-toolchain.toml: rustup cannot fetch another one in a test.
+COPY --from=rust /usr/local/rustup /usr/local/rustup
+COPY --from=rust /usr/local/cargo/bin /usr/local/cargo/bin
+ENV RUSTUP_HOME=/usr/local/rustup RUSTUP_TOOLCHAIN=1.85.1 \
+    PATH=/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin
+RUN CARGO_HOME=/tmp/cargo rustup component add clippy rustfmt \
+    && rm -rf /tmp/cargo
 # Nothing is fetched when the image runs a test.
 ENV UV_PYTHON_DOWNLOADS=never UV_NO_PROGRESS=1 UV_LINK_MODE=copy \
     UV_CACHE_DIR=/deps/cache UV_PROJECT_ENVIRONMENT=/tmp/venv HOME=/tmp/home \
-    PYTHONDONTWRITEBYTECODE=1
+    PYTHONDONTWRITEBYTECODE=1 CARGO_HOME=/deps/cargo CARGO_TARGET_DIR=/deps/target
 RUN mkdir /deps && chown 1000:1000 /deps \
     && git config --system user.name sandbox \
     && git config --system user.email sandbox@agents.invalid

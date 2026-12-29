@@ -45,6 +45,7 @@ check "no capability"                        0    grep -q "^CapEff:.000000000000
 check "no new privileges"                    0    grep -q "^NoNewPrivs:.1$" /proc/self/status
 check "the root file system is read-only"    fail touch /usr/x
 check "memory is limited"                    137  uv run -q --no-cache --no-project python -c "b = bytearray(3 << 30)"
+check "Rust compiles without a network"      0    sh -c "export CARGO_HOME=/tmp/c CARGO_TARGET_DIR=/tmp/t; cargo new -q /tmp/x && cd /tmp/x && cargo run -q"
 check "processes are limited"                0    sh -c "test \$(cat /sys/fs/cgroup/pids.max) = 512"
 # A child that ends before its own child leaves an orphan to process 1.
 orphans="import os
