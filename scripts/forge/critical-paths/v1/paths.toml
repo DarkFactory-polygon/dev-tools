@@ -83,3 +83,21 @@ paths = [
     ".github/workflows/**",
     ".github/CODEOWNERS",
 ]
+
+[repo.prograph]
+paths = [
+    # Schemas that steward vendors.
+    "contracts/**",
+    # Decides whether a system conforms to its intended graph.
+    "prograph/conformance/**",
+    # Changes of the stored graph: an applied one cannot be taken back.
+    "prograph-core/src/migrations/**",
+    # Shared fleet profiles and the vendored review kit.
+    "profiles/**",
+    "scripts/review/**",
+    ".github/codex/**",
+    # The gates themselves.
+    ".onedev-buildspec.yml",
+    ".github/workflows/**",
+    ".github/CODEOWNERS",
+]
