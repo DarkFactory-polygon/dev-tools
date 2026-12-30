@@ -4,9 +4,10 @@
 FROM docker.io/library/rust:1.85.1-slim-bookworm@sha256:9f841bbe9e7d8e37ceb96ed907265a3a0df7f44e3737d0b100e7907a679acb36 AS rust
 # trixie and not bookworm: the review kit needs `git check-attr --source`
 # (git 2.40) and jq, and the suite of a repository that carries it tests it.
+# procps: tests of spec-runner look at processes with `ps`.
 FROM ghcr.io/astral-sh/uv:trixie-slim@sha256:0b87012c8205662b20c0bd21ac93d06455e7b1d44a2c9a07ff41c02c397ce7c8
 RUN apt-get update -qq \
-    && apt-get install -y -qq --no-install-recommends git jq \
+    && apt-get install -y -qq --no-install-recommends git jq procps \
         ca-certificates gcc libc6-dev >/dev/null \
     && rm -rf /var/lib/apt/lists/*
 ENV UV_PYTHON_INSTALL_DIR=/opt/python

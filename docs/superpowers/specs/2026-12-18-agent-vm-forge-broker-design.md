@@ -151,10 +151,12 @@ branch, no tags, no refs outside `refs/heads/<branch>`) before pushing.
   compiled part (prograph). `sandbox-deps` fetches the crates and compiles the
   base branch once; `sandbox-run` compiles the changed code offline. Cargo needs
   the interpreter of the environment: `sandbox-run uv run cargo test`.
+- The image has `ps` (procps), which tests of spec-runner call.
 - After the agent, the broker runs `uv run pytest -q` in the same sandbox on the
   returned head and logs the result (`tests`), next to the author's own runs
-  (`author-runs`, from a file the agent could write). A red suite does not stop
-  the pull request: the required build decides.
+  (`author-runs`, from a file the agent could write). For spec-runner both use
+  `-m "not slow"`, as its CI does: its slow tests need a package index. A red
+  suite does not stop the pull request: the required build decides.
 - Nothing the agent can write steers what `sandbox-run` does in the VM itself:
   podman gets a clean environment and a root-owned empty home, the image is run
   by an id that root recorded, and the tree is found by path, not by git config.

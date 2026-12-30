@@ -52,6 +52,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import signal
 import subprocess
 import sys
@@ -111,6 +112,10 @@ GUEST_TOOLS = ",".join(
         "Bash(sandbox-run:*)",
     ]
 )
+# The suite of a repository, for the author and for the broker's own run. The
+# slow tests of spec-runner need a package index, and its CI leaves them out.
+SUITE = ("uv", "run", "pytest", "-q")
+REPO_SUITES = {"spec-runner": (*SUITE, "-m", "not slow")}
 PROMPT_RULES = """\
 You work in a git repository checked out on branch {branch}. Do the task
 below inside this repository only. When you are done, commit every change on
@@ -119,11 +124,11 @@ message; leave the work tree clean. Do not push, do not create branches, do
 not try to reach any forge: the result is taken from your commits.
 
 Run code only with `sandbox-run <command>`, for example
-`sandbox-run uv run pytest -q` or `sandbox-run uv run ruff check .`. It runs
+`sandbox-run {suite}` or `sandbox-run uv run ruff check .`. It runs
 the command on a copy of the work tree as it is now, committed or not, in a
 container without a network; files changed there are not kept. Before the last
-commit run the whole test suite and fix what your change broke. If you could
-not run it, say so in the commit message.
+commit run the whole suite, exactly as in the first example, and fix what your
+change broke. If you could not run it, say so in the commit message.
 
 The task is the title and the description together: a path or a name given
 only in the title is a requirement too.
@@ -133,6 +138,11 @@ Title: {title}
 Task:
 
 """
+
+
+def suite_command(repo: str) -> tuple[str, ...]:
+    """The command that runs the suite of a repository in the sandbox."""
+    return REPO_SUITES.get(repo, SUITE)
 
 
 class BrokerError(Exception):
@@ -502,7 +512,8 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=
 git reset -q --hard
 git clean -ffdxq
 [ -f uv.lock ] || exit 77
-exec sandbox-run uv run pytest -q
+shift
+exec sandbox-run "$@"
 """
 
 GUEST_COLLECT = r"""
@@ -759,7 +770,7 @@ class Broker:
                 self._deps(guest, repo, task_id, task.base)
                 self._agent(guest, task, task_id, branch)
                 out_bundle.write_bytes(self._collect(guest, task_id, branch, old))
-                self._tests(guest, task_id)
+                self._tests(guest, task_id, task.repo)
             finally:
                 if not self.keep_workspace:
                     guest.run(GUEST_CLEANUP, [task_id], None, 120)
@@ -946,7 +957,7 @@ class Broker:
                 self._deps(guest, repo, task_id, task.base)
                 self._agent(guest, task, task_id, branch)
                 out_bundle.write_bytes(self._collect(guest, task_id, branch, base_sha))
-                self._tests(guest, task_id)
+                self._tests(guest, task_id, task.repo)
             finally:
                 if not self.keep_workspace:
                     guest.run(GUEST_CLEANUP, [task_id], None, 120)
@@ -1001,7 +1012,7 @@ class Broker:
                 f"dependencies not fetched: {done.stdout.decode()[-400:]}",
             )
 
-    def _tests(self, guest: Guest, task_id: str) -> None:
+    def _tests(self, guest: Guest, task_id: str, repo: str) -> None:
         """Log what the author ran, then run the suite on the returned head.
 
         The work tree is clean here (`_collect`), so it is that head. A red
@@ -1012,7 +1023,9 @@ class Broker:
         runs = guest.run(GUEST_AUTHOR_RUNS, [task_id], None, 60)
         self.log(task_id, "author-runs", runs=_author_runs(runs.stdout))
         started = self.now()
-        done = guest.run(GUEST_TESTS, [task_id], None, SANDBOX_TIMEOUT_S)
+        done = guest.run(
+            GUEST_TESTS, [task_id, *suite_command(repo)], None, SANDBOX_TIMEOUT_S
+        )
         if done.returncode == 77:
             self.log(task_id, "tests", skipped="no uv.lock")
             return
@@ -1023,7 +1036,12 @@ class Broker:
 
     def _agent(self, guest: Guest, task: Task, task_id: str, branch: str) -> None:
         """Run Claude Code in the guest on the task."""
-        prompt = PROMPT_RULES.format(branch=branch, title=task.title) + task.text
+        rules = PROMPT_RULES.format(
+            branch=branch,
+            title=task.title,
+            suite=shlex.join(suite_command(task.repo)),
+        )
+        prompt = rules + task.text
         started = self.now()
         done = guest.run(
             GUEST_AGENT, [task_id, GUEST_TOOLS], prompt.encode(), self.agent_timeout
