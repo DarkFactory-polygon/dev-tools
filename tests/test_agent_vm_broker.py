@@ -717,6 +717,21 @@ def test_suite_runs_on_the_returned_head_and_is_logged(world: World) -> None:
     assert "suite output" in tests["tail"]
 
 
+def test_a_repository_with_its_own_suite_command(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The author is told the command that the broker runs."""
+    task = world.task()
+    suite = b.suite_command("spec-runner")
+    assert suite == ("uv", "run", "pytest", "-q", "-m", "not slow")
+    monkeypatch.setitem(b.REPO_SUITES, task.repo, suite)
+    broker, _ = world.broker()
+    task_id, _ = broker.run(task)
+    calls = (world.home / "sandbox-calls.txt").read_text().splitlines()
+    assert calls == [f"{world.home}/work/{task_id}: uv run pytest -q -m not slow"]
+    assert "`sandbox-run uv run pytest -q -m 'not slow'`" in _agent_prompt(world)
+
+
 @pytest.mark.parametrize(("code", "sandbox_ok"), [(1, True), (125, False)])
 def test_a_red_suite_is_logged_and_the_build_decides(
     world: World, code: int, sandbox_ok: bool
@@ -851,7 +866,7 @@ def test_the_suite_sees_only_the_returned_head(world: World) -> None:
     (ws / "conftest.py").write_text("ignored, so never returned\n")
     assert _collect(world).returncode == 0
     guest = LocalGuest(world.home, "commit")
-    assert guest.run(b.GUEST_TESTS, ["t1"], None, 60).returncode == 0
+    assert guest.run(b.GUEST_TESTS, ["t1", *b.SUITE], None, 60).returncode == 0
     assert not (ws / "conftest.py").exists()
 
 

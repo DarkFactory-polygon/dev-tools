@@ -101,3 +101,40 @@ paths = [
     ".github/workflows/**",
     ".github/CODEOWNERS",
 ]
+
+[repo.spec-runner]
+paths = [
+    # Contracts other programs read: the schemas, the state database, the
+    # `--json-result` output.
+    "contracts/**",
+    "schemas/**",
+    "src/spec_runner/contract_fixtures/**",
+    "src/spec_runner/criteria_contract.py",
+    "src/spec_runner/state.py",
+    "tests/test_json_result_contract.py",
+    # The boundary around the agent, the secrets and the money.
+    "src/spec_runner/budget.py",
+    "src/spec_runner/halt_gate.py",
+    "src/spec_runner/harness.py",
+    "src/spec_runner/paid_call.py",
+    "src/spec_runner/redaction.py",
+    "src/spec_runner/sandbox.py",
+    # Decide whether a task is accepted.
+    "src/spec_runner/claims.py",
+    "src/spec_runner/gates.py",
+    "src/spec_runner/lifecycle.py",
+    "src/spec_runner/live_verify.py",
+    "src/spec_runner/negative_control.py",
+    "src/spec_runner/phases.py",
+    "src/spec_runner/tdd.py",
+    "src/spec_runner/tdd_runners.py",
+    # Shared fleet profiles and the vendored review kit.
+    "profiles/**",
+    "scripts/review/**",
+    ".github/codex/**",
+    # The gates themselves, and the check that a release passes.
+    ".onedev-buildspec.yml",
+    ".github/workflows/**",
+    ".github/CODEOWNERS",
+    "scripts/check_changelog_links.py",
+]
