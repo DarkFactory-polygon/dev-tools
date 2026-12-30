@@ -53,10 +53,17 @@ def test_shipped_list_names_every_repository_of_the_bell() -> None:
     assert "gate_check.py" in cp.load_patterns("discovery-toolkit")
     assert "profiles/**" in cp.load_patterns("steward")
     assert "prograph/conformance/**" in cp.load_patterns("prograph")
+    assert "src/spec_runner/gates.py" in cp.load_patterns("spec-runner")
 
 
 def test_shipped_list_protects_the_gates_in_every_repository() -> None:
-    for repo in ("discovery", "discovery-toolkit", "steward", "prograph"):
+    for repo in (
+        "discovery",
+        "discovery-toolkit",
+        "steward",
+        "prograph",
+        "spec-runner",
+    ):
         hits = cp.matching(
             [".onedev-buildspec.yml", ".github/workflows/python.yml", "README.md"],
             cp.load_patterns(repo),
@@ -92,6 +99,22 @@ def test_shipped_list_of_prograph_leaves_the_indexer_ordinary() -> None:
         "tests/test_conformance_engine.py",
     ]
     assert cp.matching([*critical, *ordinary], cp.load_patterns("prograph")) == critical
+
+
+def test_shipped_list_of_spec_runner_leaves_the_cli_ordinary() -> None:
+    critical = [
+        "schemas/criteria-closure/v1/request.schema.json",
+        "src/spec_runner/state.py",
+        "src/spec_runner/sandbox.py",
+        "src/spec_runner/gates.py",
+    ]
+    ordinary = [
+        "src/spec_runner/cli.py",
+        "src/spec_runner/tdd_status.py",
+        "tests/test_gates.py",
+    ]
+    patterns = cp.load_patterns("spec-runner")
+    assert cp.matching([*critical, *ordinary], patterns) == critical
 
 
 # --- matcher ---------------------------------------------------------------
