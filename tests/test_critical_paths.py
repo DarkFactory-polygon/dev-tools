@@ -52,10 +52,11 @@ def test_shipped_list_names_every_repository_of_the_bell() -> None:
     assert "src/discovery/contract/**" in cp.load_patterns("discovery")
     assert "gate_check.py" in cp.load_patterns("discovery-toolkit")
     assert "profiles/**" in cp.load_patterns("steward")
+    assert "prograph/conformance/**" in cp.load_patterns("prograph")
 
 
 def test_shipped_list_protects_the_gates_in_every_repository() -> None:
-    for repo in ("discovery", "discovery-toolkit", "steward"):
+    for repo in ("discovery", "discovery-toolkit", "steward", "prograph"):
         hits = cp.matching(
             [".onedev-buildspec.yml", ".github/workflows/python.yml", "README.md"],
             cp.load_patterns(repo),
@@ -77,6 +78,20 @@ def test_shipped_list_protects_the_code_that_decides_a_gate_of_steward() -> None
     ]
     ordinary = ["src/steward/compile/cli.py", "tests/gatecheck/test_cli.py"]
     assert cp.matching([*gates, *ordinary], cp.load_patterns("steward")) == gates
+
+
+def test_shipped_list_of_prograph_leaves_the_indexer_ordinary() -> None:
+    critical = [
+        "contracts/intended-graph/v1/schema.json",
+        "prograph/conformance/engine.py",
+        "prograph-core/src/migrations/v11.sql",
+    ]
+    ordinary = [
+        "prograph/cli.py",
+        "prograph-core/src/indexer.rs",
+        "tests/test_conformance_engine.py",
+    ]
+    assert cp.matching([*critical, *ordinary], cp.load_patterns("prograph")) == critical
 
 
 # --- matcher ---------------------------------------------------------------
