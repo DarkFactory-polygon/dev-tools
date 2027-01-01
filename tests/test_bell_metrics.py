@@ -97,6 +97,12 @@ def test_a_planned_human_is_counted_apart(why: str) -> None:
     assert (card.autonomous, card.human) == (True, "planned")
 
 
+def test_a_red_build_is_an_unplanned_human_not_an_outage() -> None:
+    step = _step("DFY-40", "merge", "owner", 6, "build-failed")
+    (card,) = _cards([_claim("DFY-40"), step])
+    assert (card.autonomous, card.human, card.infra) == (False, "unplanned", 0)
+
+
 def test_a_retry_keeps_the_history_of_the_card() -> None:
     events = [
         _claim("DFY-40"),

@@ -404,7 +404,11 @@ class Bell:
                                "the targeted re-review saw only the fix commits, "
                                "so the owner merges (`merge_after_fix`)", "after-fix")  # fmt: skip
         if code == 3:
-            return self._owner(card, "guard: a human merges this one", "human-merge")
+            return self._owner(card, "guard: a human merges this one; check its "
+                               "build first", "human-merge")  # fmt: skip
+        if code == 6:
+            return self._owner(card, "the required build is not green; do not "
+                               "merge until it is", "build-failed")  # fmt: skip
         if code == 2 and not self._expired(card):
             card.note = "guard: fact not established yet, retry next tick"
             return

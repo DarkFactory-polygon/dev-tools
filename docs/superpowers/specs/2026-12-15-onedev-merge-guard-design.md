@@ -262,7 +262,7 @@ new script under the same check is a decision for the owner, not taken here.
 
 Differences from §4.3:
 
-- Arguments and exit codes are those of `merge-pr.sh`. `--print-globs` and
+- Arguments and exit codes are those of `merge-pr.sh`, and 6. `--print-globs` and
   App mode are not offered.
 - The merge strategy is not sent with the merge call: the server merges with
   the strategy stored on the pull request. The script refuses (2) when the
@@ -272,7 +272,9 @@ Differences from §4.3:
 - Check 7: the build is read from `/pulls/{id}/current-builds` by job name
   (`MERGE_ONEDEV_JOB`, default `test`); the newest build of that job decides.
   Whether this is the build of the merge result is the server's rule
-  (`requireStrictBuilds`), not something the script can see.
+  (`requireStrictBuilds`), not something the script can see. A build that
+  ended and is not green is exit 6 (3 until 2027-01-01): no human should
+  merge it either, and the bell must tell the two apart.
 - Check 8: a head that moved after the checks is exit 4, not 5: 5 stays "the
   caller's pin does not hold", as in `merge-pr.sh`.
 - The verdict is strict: an APPROVED record on the latest update, by an

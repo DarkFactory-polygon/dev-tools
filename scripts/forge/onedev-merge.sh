@@ -6,7 +6,7 @@
 #       [--expect-head <sha>] [--expect-base <sha>] [--dry-run]
 #
 # The OneDev counterpart of merge-pr.sh, with the same arguments and exit
-# codes. Design: docs/superpowers/specs/2026-12-15-onedev-merge-guard-design.md
+# codes, and 6 of its own. Design: docs/superpowers/specs/2026-12-15-onedev-merge-guard-design.md
 # §4.3 and §10 (why it is an entry point of its own and not a branch inside
 # merge-pr.sh).
 #
@@ -25,7 +25,8 @@
 # Exit codes: 0 merged (or shown with --dry-run); 2 configuration, arguments,
 # profile, state of the pull request, a fact not established yet (retry is
 # appropriate); 3 guard: a human merges this one; 4 the forge refused, or the
-# head moved after the checks; 5 a pin of the caller does not hold.
+# head moved after the checks; 5 a pin of the caller does not hold; 6 the
+# required build ended and is not green: nobody merges until it is.
 #
 # This file and scripts/forge/onedev-api.sh decide what an agent may merge:
 # harness paths, merged by a human.
@@ -300,7 +301,7 @@ of review-pr.sh on head $head_oid by an account other than the author"
         || die 2 "builds of ${slug}#${pr} not read"
     case "$odm_build" in
         SUCCESSFUL) : ;;
-        FAILED|CANCELLED|TIMED_OUT) die 3 "PR ${slug}#${pr}: build '$odm_job' \
+        FAILED|CANCELLED|TIMED_OUT) die 6 "PR ${slug}#${pr}: build '$odm_job' \
 is $odm_build" ;;
         *) die 2 "PR ${slug}#${pr}: build '$odm_job' is not finished \
 (status='${odm_build}')" ;;
