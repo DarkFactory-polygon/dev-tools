@@ -1,0 +1,67 @@
+# OneDev port of .github/workflows/ci.yml, job `test`.
+# Job name stays `test`: the merge gate requires a check with exactly this name.
+#
+# The whole suite runs once, with the `governance` group. Without the group only
+# the collection runs: every module must import without steward. Not ported,
+# still GitHub-only: that second run of the suite, the selfcheck tests that
+# require every tool, the job `oracle-gates` and the df-stage workflows.
+version: 53
+jobs:
+- name: test
+  steps:
+  - !CheckoutStep
+    name: checkout
+    cloneCredential: !DefaultCredential {}
+    withLfs: false
+    withSubmodules: false
+    condition: SUCCESSFUL
+  - !CommandStep
+    name: pytest, plan-fields, ruff
+    runInContainer: true
+    image: ghcr.io/astral-sh/uv:trixie-slim
+    interpreter: !PosixInterpreter
+      shell: sh
+      commands: |
+        set -e
+        apt-get update -qq
+        apt-get install -y -qq --no-install-recommends \
+          git jq make gh procps curl ca-certificates >/dev/null
+        # Not as root, as on GitHub.
+        useradd --create-home ci
+        cp -a . /home/ci/repo
+        chown -R ci: /home/ci/repo
+        cd /home/ci/repo
+        cat > /tmp/checks.sh <<'EOF'
+        set -e
+        git config --global user.name ci
+        git config --global user.email ci@builds.invalid
+        uv python install 3.12
+        export UV_PYTHON=3.12
+        uv sync --frozen --group selfcheck
+        uv run --frozen --group selfcheck ruff check .
+        uv run --frozen --group selfcheck ruff format --check .
+        uv sync --frozen
+        uv run --frozen pytest -q --collect-only >/tmp/collect.log \
+          || { tail -n 60 /tmp/collect.log; exit 1; }
+        make plan-check-selftest
+        uv run --frozen pytest -q -c packages/plan-fields/pyproject.toml \
+          --rootdir packages/plan-fields packages/plan-fields/tests
+        uv run --frozen plan-fields conformance
+        # The group has steward from GitHub: one retry for a lost connection.
+        uv sync --frozen --group governance \
+          || { sleep 30; uv sync --frozen --group governance; }
+        GOVERNANCE_REQUIRED=1 uv run --frozen --group governance pytest -q
+        EOF
+        setpriv --reuid=ci --regid=ci --init-groups env HOME=/home/ci sh /tmp/checks.sh
+    useTTY: false
+    runAs: '0:0'
+    condition: SUCCESSFUL
+  triggers:
+  - !BranchUpdateTrigger
+    branches: master
+    userMatch: anyone
+  - !PullRequestUpdateTrigger {}
+  retryCondition: never
+  maxRetries: 3
+  retryDelay: 30
+  timeout: 3600
