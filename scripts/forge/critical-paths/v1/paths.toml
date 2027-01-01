@@ -138,3 +138,65 @@ paths = [
     ".github/CODEOWNERS",
     "scripts/check_changelog_links.py",
 ]
+
+# Keyed by the clone directory (`git_dir` in release-manifest.toml). Every
+# merge here is the owner's; the label marks the ones that need care. Covers
+# contracts/authority-root/v1/paths.env, checked by tests/test_critical_paths.py.
+[repo.devtools]
+paths = [
+    # The bell, its broker and virtual machines, and the merge guard.
+    "agent_vm_broker.py",
+    "bell.py",
+    "bell_metrics.py",
+    "doorbell.py",
+    "deploy/bell/**",
+    "scripts/agentvm/**",
+    "scripts/forge/**",
+    # Review, merge and the way to GitHub.
+    "approval_branches.sh",
+    "attest-vendor.sh",
+    "df_config.sh",
+    "export_block.py",
+    "human-merge.sh",
+    "merge-pr.sh",
+    "review-pr.sh",
+    "ssot_env.sh",
+    "scripts/review/**",
+    # Decide what is accepted, and the contracts other programs read.
+    "contracts/**",
+    "governance/**",
+    "packages/plan-fields/src/plan_fields/contract*/**",
+    "profiles/**",
+    # The installer, which runs as root, and the template of its trust root.
+    "df/**",
+    "templates/df-trust/**",
+    # Tests that hold the boundaries above: a weaker test lifts them too.
+    "tests/act_cases*",
+    "tests/act_mutation*",
+    "tests/conftest*",
+    "tests/df/**",
+    "tests/harness_trust*",
+    "tests/test_act_*",
+    "tests/test_agent_vm_broker*",
+    "tests/test_agentvm_scripts*",
+    "tests/test_attest_vendor*",
+    "tests/test_author_sandbox_invariant*",
+    "tests/test_bell*",
+    "tests/test_critical_paths*",
+    "tests/test_doorbell*",
+    "tests/test_export_block*",
+    "tests/test_governance_safe_io*",
+    "tests/test_governance_sandbox*",
+    "tests/test_harness_trust*",
+    "tests/test_human_merge*",
+    "tests/test_merge_pr*",
+    "tests/test_onedev_pending*",
+    "tests/test_review_pr*",
+    # The rules, the dependencies and the gates themselves.
+    "CLAUDE.md",
+    "release-manifest.toml",
+    "pyproject.toml",
+    "uv.lock",
+    ".onedev-buildspec.yml",
+    ".github/**",
+]

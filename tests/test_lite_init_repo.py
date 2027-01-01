@@ -467,8 +467,26 @@ def test_pr_body_links_colleague_doc(work: Path) -> None:
     ir.init_repo(work, DEVTOOLS, gh)
     create = gh.called("pr", "create")[0]
     body = create[create.index("--body") + 1]
-    assert "/docs/darkfactory-for-colleagues.md\n" in body
+    assert ir._doc_link(subprocess.run, DEVTOOLS) + "\n" in body
     assert "colleagues.en.md" not in body  # русский вызов — русская памятка
+
+
+@pytest.mark.parametrize(
+    ("origin", "link"),
+    [
+        (
+            "git@github.com:o/devtools.git",
+            "https://github.com/o/devtools/blob/master/" + ir.COLLEAGUE_DOC,
+        ),
+        ("http://forge.test/o/devtools", f"{ir.COLLEAGUE_DOC} в репо devtools"),
+        ("", f"{ir.COLLEAGUE_DOC} в репо devtools"),
+    ],
+)
+def test_doc_link_follows_the_origin_of_devtools(
+    tmp_path: Path, origin: str, link: str
+) -> None:
+    """A checkout from another forge, or without an origin, gets a plain path."""
+    assert ir._doc_link(lambda *_a, **_k: _done(origin), tmp_path) == link
 
 
 # --- .gitignore (devtools#735) ---------------------------------------------

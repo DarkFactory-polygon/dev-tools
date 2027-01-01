@@ -114,8 +114,27 @@ GUEST_TOOLS = ",".join(
 )
 # The suite of a repository, for the author and for the broker's own run. The
 # slow tests of spec-runner need a package index, and its CI leaves them out.
+# The whole suite of devtools does not fit in the time limit: left out are the
+# installer (refuses Linux on ARM), selfcheck (needs a network), five slow
+# files, and a test that calls `make`. The required build runs them.
 SUITE = ("uv", "run", "pytest", "-q")
-REPO_SUITES = {"spec-runner": (*SUITE, "-m", "not slow")}
+REPO_SUITES = {
+    "devtools": (
+        *SUITE,
+        "--ignore=tests/df",
+        "--ignore=tests/selfcheck",
+        "--ignore=tests/test_governance_approve_node.py",
+        "--ignore=tests/test_governance_criteria_close.py",
+        "--ignore=tests/test_governance_sandbox_live.py",
+        "--ignore=tests/test_governance_waves_e2e.py",
+        "--ignore=tests/test_harness_trust.py",
+        (
+            "--deselect=tests/test_edge_check_cli.py"
+            "::test_make_edge_check_target_runs_under_uv"
+        ),
+    ),
+    "spec-runner": (*SUITE, "-m", "not slow"),
+}
 PROMPT_RULES = """\
 You work in a git repository checked out on branch {branch}. Do the task
 below inside this repository only. When you are done, commit every change on
