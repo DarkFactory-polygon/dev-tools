@@ -33,8 +33,6 @@ jobs:
         cd /home/ci/repo
         cat > /tmp/checks.sh <<'EOF'
         set -e
-        git config --global user.name ci
-        git config --global user.email ci@builds.invalid
         uv python install 3.12
         export UV_PYTHON=3.12
         uv sync --frozen --group selfcheck
