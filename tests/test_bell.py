@@ -394,6 +394,8 @@ def test_journal_has_every_step_of_a_card(tmp_path: Path) -> None:
     [
         ({}, False, "no-merge-grant"),
         ({"merge": 3}, True, "human-merge"),
+        ({"merge": 6}, True, "build-failed"),
+        ({"merge": 6}, False, "build-failed"),
         ({"review": 6}, True, "review-budget"),
         ({"review": 1}, True, "changes-requested"),
     ],
@@ -406,6 +408,16 @@ def test_journal_says_why_the_owner_is_needed(
     assert (_events(tmp_path)[-1]["state"], _events(tmp_path)[-1]["why"]) == (
         "owner", why,
     )  # fmt: skip
+
+
+def test_a_red_build_is_not_offered_for_a_merge_by_hand(tmp_path: Path) -> None:
+    """DFY-83: the card said "a human merges this one" ten seconds after the
+    required build had failed."""
+    tracker = FakeTracker([_row()])
+    _bell(tmp_path, tracker, FakeRun(tmp_path / "log.jsonl", merge=6)).tick()
+    last = tracker.events[-1][2]
+    assert "build is not green" in last
+    assert "a human merges this one" not in last
 
 
 def test_journal_keeps_the_first_attempt_of_a_retried_card(tmp_path: Path) -> None:

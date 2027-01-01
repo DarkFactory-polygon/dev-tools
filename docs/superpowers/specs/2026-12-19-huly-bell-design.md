@@ -81,7 +81,7 @@ a card comment. The tracker status follows the coarse state.
 | `reviewed` | review exit 0 (approve published) | In Progress | merge step |
 | `merged` | `onedev-merge.sh` exit 0 | Done | — |
 | `rework` | review exit 1 in the first round | In Progress | fix round (§11) |
-| `owner` | guard exit 3, review exit 1 after the fix round or 6, fix round with no commit | In Progress, label `owner` | — (owner acts) |
+| `owner` | guard exit 3 or 6, review exit 1 after the fix round or 6, fix round with no commit | In Progress, label `owner` | — (owner acts) |
 | `failed` | any other exit, or a step past its deadline | Backlog | — (owner re-queues) |
 
 A pull request that someone merged by hand while the merge step was waiting
@@ -124,7 +124,11 @@ file, with argv lists (no shell):
    `auto_merge_repos` and the map grants `merge` to the author VM** (`may = [..., "merge"]`, owner-edited); otherwise it runs the same
    call with `--dry-run`, records the outcome and hands the card to the
    owner. Critical paths and the human-review rule stay in the guard: exit
-   3 is "the owner merges this one".
+   3 is "the owner merges this one", given before the guard looks at the
+   build. Exit 6 is "the required build ended and is not green" (since
+   2027-01-01, DFY-83: it was exit 3, so the card asked the owner to merge a
+   pull request with a red build). The card then says so, and the metrics
+   count an unplanned human (`build-failed`).
 
 ## 6. Tokens and trust
 

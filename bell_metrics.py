@@ -44,7 +44,7 @@ CONFIDENCE = 0.95
 EVALUATED, FALSE_APPROVE, FALSE_BLOCK = "evaluated", "false-approve", "false-block"
 ENDED = ("merged", "owner", "failed")
 # Exit codes that are the agent's or the reviewer's answer, not a broken tool.
-ANSWERS = {"author": (0, 3), "rework": (0, 3), "review": (0, 1, 6), "merge": (0, 3)}
+ANSWERS = {"author": (0, 3), "rework": (0, 3), "review": (0, 1, 6), "merge": (0, 3, 6)}
 CARD_TITLE = re.compile(r"^([A-Z][A-Z0-9]*-[0-9]+): ")
 
 Record = dict[str, Any]

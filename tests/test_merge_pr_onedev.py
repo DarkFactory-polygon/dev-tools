@@ -579,14 +579,16 @@ def test_excluded_reviewer_does_not_block(mf: MergeFleet) -> None:
     [
         ([], 2),
         ([{"id": 10, "jobName": "test", "status": "RUNNING"}], 2),
-        ([{"id": 10, "jobName": "test", "status": "FAILED"}], 3),
+        ([{"id": 10, "jobName": "test", "status": "FAILED"}], 6),
+        ([{"id": 10, "jobName": "test", "status": "CANCELLED"}], 6),
+        ([{"id": 10, "jobName": "test", "status": "TIMED_OUT"}], 6),
         ([{"id": 10, "jobName": "lint", "status": "SUCCESSFUL"}], 2),
         (
             [
                 {"id": 10, "jobName": "test", "status": "SUCCESSFUL"},
                 {"id": 11, "jobName": "test", "status": "FAILED"},
             ],
-            3,
+            6,
         ),
     ],
 )
