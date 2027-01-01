@@ -157,6 +157,9 @@ branch, no tags, no refs outside `refs/heads/<branch>`) before pushing.
   (`author-runs`, from a file the agent could write). For spec-runner both use
   `-m "not slow"`, as its CI does: its slow tests need a package index. A red
   suite does not stop the pull request: the required build decides.
+- The suite of devtools is a part of the whole (`REPO_SUITES`): all of it does
+  not fit in 600 s, `tests/df` refuses Linux on ARM and `tests/selfcheck` needs
+  a network. The required build runs the rest.
 - Nothing the agent can write steers what `sandbox-run` does in the VM itself:
   podman gets a clean environment and a root-owned empty home, the image is run
   by an id that root recorded, and the tree is found by path, not by git config.

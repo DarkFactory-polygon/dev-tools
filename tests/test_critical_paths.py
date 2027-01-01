@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
 
+from governance import authority_root
 from scripts.forge import critical_paths as cp
 
 TOKEN = "stub-token-not-a-secret"
@@ -54,6 +56,7 @@ def test_shipped_list_names_every_repository_of_the_bell() -> None:
     assert "profiles/**" in cp.load_patterns("steward")
     assert "prograph/conformance/**" in cp.load_patterns("prograph")
     assert "src/spec_runner/gates.py" in cp.load_patterns("spec-runner")
+    assert "bell.py" in cp.load_patterns("devtools")
 
 
 def test_shipped_list_protects_the_gates_in_every_repository() -> None:
@@ -63,6 +66,7 @@ def test_shipped_list_protects_the_gates_in_every_repository() -> None:
         "steward",
         "prograph",
         "spec-runner",
+        "devtools",
     ):
         hits = cp.matching(
             [".onedev-buildspec.yml", ".github/workflows/python.yml", "README.md"],
@@ -114,6 +118,53 @@ def test_shipped_list_of_spec_runner_leaves_the_cli_ordinary() -> None:
         "tests/test_gates.py",
     ]
     patterns = cp.load_patterns("spec-runner")
+    assert cp.matching([*critical, *ordinary], patterns) == critical
+
+
+def _tracked() -> list[str]:
+    done = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(Path(__file__).parent),
+            "ls-files",
+            "-z",
+            "--full-name",
+            "..",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return done.stdout.split("\0")[:-1]
+
+
+def test_shipped_list_of_devtools_covers_the_authority_root() -> None:
+    """What the agent merge refuses on GitHub needs the human on OneDev too."""
+    protected = authority_root.touched(_tracked())
+    critical = set(cp.matching(protected, cp.load_patterns("devtools")))
+    assert protected
+    assert [path for path in protected if path not in critical] == []
+
+
+def test_shipped_list_of_devtools_leaves_the_reports_ordinary() -> None:
+    critical = [
+        "bell.py",
+        "scripts/forge/onedev-merge.sh",
+        "governance/edge_check/rules.py",
+        "packages/plan-fields/src/plan_fields/contract/schema.json",
+        "tests/df/test_doctor.py",
+        "tests/test_bell_metrics.py",
+    ]
+    ordinary = [
+        "fleet_report.py",
+        "lite/dfl.py",
+        "selfcheck/run.py",
+        "packages/plan-fields/src/plan_fields/parser.py",
+        "tests/test_lite_init_repo.py",
+        "docs/runbooks/onedev-project-setup.md",
+    ]
+    patterns = cp.load_patterns("devtools")
     assert cp.matching([*critical, *ordinary], patterns) == critical
 
 

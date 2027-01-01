@@ -732,6 +732,18 @@ def test_a_repository_with_its_own_suite_command(
     assert "`sandbox-run uv run pytest -q -m 'not slow'`" in _agent_prompt(world)
 
 
+def test_the_suite_of_devtools_names_existing_tests() -> None:
+    """A renamed file would come back into the run and break its time limit."""
+    root = Path(b.__file__).parent
+    left_out = [
+        arg.split("=", 1)[1].split("::") for arg in b.suite_command("devtools")[4:]
+    ]
+    assert left_out
+    for path, *name in left_out:
+        assert (root / path).exists(), path
+        assert not name or f"def {name[0]}(" in (root / path).read_text()
+
+
 @pytest.mark.parametrize(("code", "sandbox_ok"), [(1, True), (125, False)])
 def test_a_red_suite_is_logged_and_the_build_decides(
     world: World, code: int, sandbox_ok: bool
