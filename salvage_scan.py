@@ -108,6 +108,22 @@ def _ref_exists(repo: Path, ref: str) -> bool:
     return _run_git(repo, "rev-parse", "--verify", "-q", ref).returncode == 0
 
 
+def _ref_present(repo: Path, ref: str) -> bool:
+    """Есть ли ссылка; в отличие от `_ref_exists`, сбой git — не «нет».
+
+    `rev-parse --verify -q` отвечает 1, когда ссылки нет; любой другой
+    ненулевой код (128 — сломанный репозиторий, нет доступа и т. п.) —
+    GitError, иначе сбой проверки спрятал бы находки (DFY-85, ревью).
+    """
+    result = _run_git(repo, "rev-parse", "--verify", "-q", ref)
+    if result.returncode in (0, 1):
+        return result.returncode == 0
+    raise GitError(
+        f"git -C {repo} rev-parse --verify -q {ref} failed "
+        f"(exit {result.returncode}): {result.stderr.strip()}"
+    )
+
+
 def _is_ancestor(repo: Path, ref: str, of: str) -> bool:
     result = _run_git(repo, "merge-base", "--is-ancestor", ref, of)
     if result.returncode in (0, 1):
@@ -215,9 +231,18 @@ def scan_branches(
     # Цели слияния — ПОЛНЫМИ именами: короткое `origin/main` git разрешил
     # бы в локальную ветку с таким именем, и она оказалась бы предком самой
     # себя, то есть «влитой» (продолжение находки ревью #378, круг 2).
-    merge_targets = [f"refs/heads/{default}"]
-    if _ref_exists(repo, f"refs/remotes/origin/{default}"):
-        merge_targets.append(f"refs/remotes/origin/{default}")
+    # Локального дефолта может не быть (человек работает на фиче и снёс
+    # `main`, DFY-85): тогда судим только по `origin/<default>`, а не
+    # роняем скан всего флота на `merge-base` с несуществующей ссылкой.
+    local_target = f"refs/heads/{default}"
+    remote_target = f"refs/remotes/origin/{default}"
+    merge_targets = [
+        target for target in (local_target, remote_target) if _ref_present(repo, target)
+    ]
+    if not merge_targets:
+        # Нет ни одной цели — прежнее поведение: git скажет, что не так,
+        # и это GitError, а не молчаливое «всё не влито».
+        merge_targets = [local_target]
     findings: list[Finding] = []
     seen: set[str] = set()
     for line in raw.splitlines():
@@ -261,6 +286,8 @@ def scan_unpushed(repo: Path, default: str, *, now: float) -> list[Finding]:
     upstream = f"origin/{default}"
     if not _ref_exists(repo, f"refs/remotes/{upstream}"):
         return []  # набор-vs-диск и странные клоны — забота release-drift
+    if not _ref_present(repo, f"refs/heads/{default}"):
+        return []  # локального дефолта нет — незапушенному на нём взяться неоткуда
     span = f"{upstream}..{default}"
     count = int(git(repo, "rev-list", "--count", span))
     if count == 0:
