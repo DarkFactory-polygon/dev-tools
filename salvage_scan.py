@@ -166,10 +166,38 @@ def _worktree_blocks(porcelain: str) -> list[dict[str, str]]:
     return blocks
 
 
+def _worktree_admin_dir(common: Path, wt_path: str) -> Path | None:
+    """Служебный каталог `<common>/worktrees/<id>`, чей `gitdir` указывает на wt.
+
+    Имя `<id>` git берёт из последней части пути и при коллизии добавляет
+    число (`one/wt` → `wt`, `two/wt` → `wt1`), поэтому строить его из пути
+    нельзя (DFY-91). Путь в `gitdir` — `<worktree>/.git`, абсолютный либо
+    относительный служебного каталога (`--relative-paths`). Каталог самого
+    worktree может быть уже удалён — сравниваются только строки путей.
+    """
+    root = common / "worktrees"
+    try:
+        admins = sorted(p for p in root.iterdir() if p.is_dir())
+    except OSError:
+        return None
+    target = os.path.realpath(wt_path)
+    for admin in admins:
+        try:
+            raw = (admin / "gitdir").read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeDecodeError):
+            continue
+        if not raw:
+            continue
+        dotgit = os.path.realpath(admin / raw)  # абсолютный raw перекрывает admin
+        if os.path.dirname(dotgit) == target:
+            return admin
+    return None
+
+
 def _worktree_admin_age(repo: Path, wt_path: str, now: float) -> float | None:
     common = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir"))
-    admin = common / "worktrees" / Path(wt_path).name
-    if not admin.exists():
+    admin = _worktree_admin_dir(common, wt_path)
+    if admin is None:
         return None
     return now - admin.stat().st_mtime
 
