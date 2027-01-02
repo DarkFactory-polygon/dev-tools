@@ -1,7 +1,7 @@
 #!/bin/bash -p
-# sandbox-deps <task id> [group...] < base.tar: fetch the dependencies of the base
+# sandbox-deps <task id> [tool...] < base.tar: fetch the dependencies of the base
 # branch into the volume df-deps-<task id> for `sandbox-run`. Installed next to it.
-# A group is a dependency group that uv does not install by default.
+# A tool is a pinned package for `uv run --with`, such as ruff==0.16.9.
 #
 # This is the only container with a network, so it gets the tree of the base
 # branch from the host, never the agent's branch: an agent that adds a dependency
@@ -13,8 +13,6 @@ SHARE=/usr/local/share/df-sandbox
 [ $# -ge 1 ] || { sed -n '2,4p' "$0" >&2; exit 2; }
 id=$1
 shift
-groups=()
-for group in "$@"; do groups+=(--group "$group"); done
 # podman without anything the agent could write: its own environment, and a
 # root-owned empty HOME, so that no containers.conf, mounts.conf or storage.conf
 # of `agent` can add a mount or a runtime.
@@ -33,4 +31,5 @@ pod run --rm --init -i --pull=never --read-only --cap-drop=all \
     -v "df-deps-$id:/deps:U" "$IMAGE" sh -c \
     'set -e; mkdir -p /tmp/repo /tmp/home; cd /tmp/repo; tar -xf -
      [ -f uv.lock ] || { echo "no uv.lock"; exit 0; }
-     uv sync --frozen "$@"' deps "${groups[@]}" 2>&1
+     uv sync --frozen
+     for tool in "$@"; do uv run --frozen --with "$tool" true; done' deps "$@" 2>&1

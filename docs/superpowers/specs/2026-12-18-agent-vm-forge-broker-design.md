@@ -148,10 +148,12 @@ branch, no tags, no refs outside `refs/heads/<branch>`) before pushing.
   in a fix round too, never the agent's branch. So a card that adds a
   dependency cannot test with it; the required build still does.
 - uv installs only the default dependency groups. The linter of devtools is in
-  the group `selfcheck`, so the broker passes that group to `sandbox-deps`
-  (`REPO_TOOL_GROUPS`) and names the command with it in the prompt. Without it
-  the author could not check the format, and the build went red on it
-  (DFY-87, DFY-88).
+  the group `selfcheck`, so the broker passes the linter to `sandbox-deps`
+  (`REPO_LINTERS`) and names the command with it in the prompt. Without it the
+  author could not check the format, and the build went red on it (DFY-87,
+  DFY-88). Only the linter and not the group: `shellcheck-py` downloads a
+  program from GitHub when it is installed, and one refused connection ended
+  DFY-89 before the author started.
 - The image also has Rust 1.85, clippy and rustfmt, for a Python package with a
   compiled part (prograph). `sandbox-deps` fetches the crates and compiles the
   base branch once; `sandbox-run` compiles the changed code offline. Cargo needs
