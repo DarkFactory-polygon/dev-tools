@@ -734,33 +734,31 @@ def test_a_repository_with_its_own_suite_command(
     assert "`sandbox-run uv run pytest -q -m 'not slow'`" in _agent_prompt(world)
 
 
-def test_the_tools_of_a_repository_are_installed_and_named(
+def test_the_linter_of_a_repository_is_installed_and_named(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A tool outside the default groups: the author gets it and its command."""
+    """A linter outside the default groups: the author gets it and its command."""
     task = world.task()
-    monkeypatch.setitem(b.REPO_TOOL_GROUPS, task.repo, ("selfcheck",))
+    monkeypatch.setitem(b.REPO_LINTERS, task.repo, "ruff==0.16.9")
     broker, _ = world.broker()
     task_id, _ = broker.run(task)
-    assert (world.home / "deps-calls.txt").read_text() == f"{task_id} selfcheck\n"
-    lint = "`sandbox-run uv run --group=selfcheck ruff check .`"
+    assert (world.home / "deps-calls.txt").read_text() == f"{task_id} ruff==0.16.9\n"
+    lint = "`sandbox-run uv run --with ruff==0.16.9 ruff check .`"
     assert lint in _agent_prompt(world)
 
 
-def test_only_the_default_groups_without_an_entry(world: World) -> None:
+def test_no_extra_package_without_an_entry(world: World) -> None:
     broker, _ = world.broker()
     task_id, _ = broker.run(world.task())
     assert (world.home / "deps-calls.txt").read_text() == f"{task_id}\n"
     assert "`sandbox-run uv run ruff check .`" in _agent_prompt(world)
 
 
-def test_the_tool_groups_of_devtools_exist_and_have_ruff() -> None:
-    """A renamed group would stop every task of devtools before it starts."""
+def test_the_linter_of_devtools_is_the_one_of_the_build() -> None:
+    """Another version could format the code in another way."""
     root = Path(b.__file__).parent
     project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
-    groups = b.REPO_TOOL_GROUPS["devtools"]
-    packages = [p for name in groups for p in project["dependency-groups"][name]]
-    assert any(p.startswith("ruff") for p in packages)
+    assert b.REPO_LINTERS["devtools"] in project["dependency-groups"]["selfcheck"]
 
 
 def test_the_suite_of_devtools_names_existing_tests() -> None:

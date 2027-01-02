@@ -135,9 +135,10 @@ REPO_SUITES = {
     ),
     "spec-runner": (*SUITE, "-m", "not slow"),
 }
-# Dependency groups with the tools of a repository that uv does not install by
-# default. Without them the author cannot check the format that the build checks.
-REPO_TOOL_GROUPS = {"devtools": ("selfcheck",)}
+# The linter of a repository that does not have it in the default dependency
+# groups, at the version of its lock file. Not the whole group of devtools: some
+# of its packages download a program from GitHub when they are installed.
+REPO_LINTERS = {"devtools": "ruff==0.16.9"}
 PROMPT_RULES = """\
 You work in a git repository checked out on branch {branch}. Do the task
 below inside this repository only. When you are done, commit every change on
@@ -169,8 +170,9 @@ def suite_command(repo: str) -> tuple[str, ...]:
 
 def lint_command(repo: str) -> tuple[str, ...]:
     """The lint command that the author is given as an example."""
-    groups = [f"--group={name}" for name in REPO_TOOL_GROUPS.get(repo, ())]
-    return ("uv", "run", *groups, "ruff", "check", ".")
+    linter = REPO_LINTERS.get(repo)
+    extra = ("--with", linter) if linter else ()
+    return ("uv", "run", *extra, "ruff", "check", ".")
 
 
 class BrokerError(Exception):
@@ -1031,8 +1033,9 @@ class Broker:
             ["git", "-C", str(repo), "archive", "--format=tar", ref],
             capture_output=True, check=True,
         ).stdout  # fmt: skip
-        groups = REPO_TOOL_GROUPS.get(repo.name, ())
-        done = guest.run(GUEST_DEPS, [task_id, *groups], tree, 700)
+        linter = REPO_LINTERS.get(repo.name)
+        args = [task_id, linter] if linter else [task_id]
+        done = guest.run(GUEST_DEPS, args, tree, 700)
         self.log(task_id, "sandbox-deps", code=done.returncode,
                  seconds=round(self.now() - started))  # fmt: skip
         if done.returncode != 0:
