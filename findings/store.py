@@ -23,8 +23,6 @@ from findings import schema
 from findings.check import FINDINGS_DIR, OCCURRENCES, SKIP
 from findings.sources import Observation
 
-_STATUS_LINE = re.compile(r"^status: resolved$", re.MULTILINE)
-
 
 @dataclass
 class Summary:
@@ -95,8 +93,7 @@ def apply(vault: Path, observations: Iterable[Observation], today: dt.date) -> S
             summary.new.append(fid)
         else:
             fid, path, status = known
-            if status == "resolved":
-                _reopen(path, obs)
+            if status == "resolved" and _reopen(path, obs):
                 idx.by_fp[obs.fingerprint] = (fid, path, "new")
                 summary.reopened.append(fid)
         record = {
@@ -156,10 +153,73 @@ def render(fid: str, obs: Observation) -> str:
     return f"---\n{front}---\n\nCollected by `{obs.reported_by}` from `{obs.source}`.\n"
 
 
-def _reopen(path: Path, obs: Observation) -> None:
-    text = path.read_text(encoding="utf-8")
-    text = _STATUS_LINE.sub("status: new", text, count=1)
-    if not text.endswith("\n"):
-        text += "\n"
-    text += f"\nReopened: a new occurrence after resolution, `{obs.source}` at {obs.observed_at}.\n"
-    path.write_text(text, encoding="utf-8")
+def _reopen(path: Path, obs: Observation) -> bool:
+    """Set the finding at `path` back to `new`; False if its status was not found.
+
+    The file is read and written as bytes, so CRLF (or mixed) line endings of
+    the existing lines are kept; the added line uses the file's own ending.
+    """
+    text = _set_status_new(path.read_bytes().decode("utf-8"))
+    if text is None:
+        return False
+    eol = "\r\n" if re.match(r"[^\n]*\r\n", text) else "\n"
+    if not text.endswith(("\n", "\r")):
+        text += eol
+    text += (
+        f"{eol}Reopened: a new occurrence after resolution, "
+        f"`{obs.source}` at {obs.observed_at}.{eol}"
+    )
+    path.write_bytes(text.encode("utf-8"))
+    return True
+
+
+def _set_status_new(text: str) -> str | None:
+    """Rewrite the top-level frontmatter `status: resolved` to `status: new`.
+
+    The frontmatter is delimited and loaded as `schema.parse` does it, and the
+    top-level `status` value is found in the YAML node tree, so a common
+    indentation of the whole mapping, quotes and a trailing comment all count.
+    Only that value becomes `new`: the rest of its line (a comment, or the other
+    fields of a `{...}` mapping), nested keys such as `cause.status`, the other
+    frontmatter lines and the body are kept byte for byte. None when there is
+    no top-level `status: resolved` to rewrite.
+    """
+    lines = text.splitlines(keepends=True)
+    # The same split as `schema.parse`, so line numbers and `---` agree.
+    content = [line.splitlines()[0] for line in lines]
+    if not content or content[0].strip() != "---":
+        return None
+    try:
+        end = next(i for i, c in enumerate(content[1:], 1) if c.strip() == "---")
+    except StopIteration:
+        return None
+    front = content[1:end]
+    try:
+        root = yaml.compose("\n".join(front), Loader=yaml.SafeLoader)
+    except yaml.YAMLError:
+        return None
+    if not isinstance(root, yaml.MappingNode):
+        return None
+    found = None
+    for key, value in root.value:
+        if isinstance(key, yaml.ScalarNode) and key.value == "status":
+            found = (key, value)  # with a duplicate key the last one wins
+    if found is None:
+        return None
+    key, value = found
+    if (
+        not isinstance(value, yaml.ScalarNode)
+        or value.value != "resolved"
+        or value.start_mark.index < key.end_mark.index  # an alias of an anchor
+    ):
+        return None
+    offset = 0
+    for i, c in enumerate(front):
+        lo, hi = value.start_mark.index - offset, value.end_mark.index - offset
+        if 0 <= lo <= len(c):
+            if hi > len(c):
+                return None  # a value over several lines: leave it to a person
+            lines[i + 1] = c[:lo] + "new" + lines[i + 1][hi:]
+            return "".join(lines)
+        offset += len(c) + 1
+    return None
