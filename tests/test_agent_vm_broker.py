@@ -13,6 +13,7 @@ import os
 import subprocess
 import tarfile
 import time
+import tomllib
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -57,6 +58,7 @@ exit "${FAKE_TESTS:-0}"
 """
 FAKE_DEPS = r"""#!/bin/sh
 cat > "$HOME/deps-$1.tar"
+echo "$*" >> "$HOME/deps-calls.txt"
 exit "${FAKE_DEPS:-0}"
 """
 
@@ -730,6 +732,35 @@ def test_a_repository_with_its_own_suite_command(
     calls = (world.home / "sandbox-calls.txt").read_text().splitlines()
     assert calls == [f"{world.home}/work/{task_id}: uv run pytest -q -m not slow"]
     assert "`sandbox-run uv run pytest -q -m 'not slow'`" in _agent_prompt(world)
+
+
+def test_the_tools_of_a_repository_are_installed_and_named(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A tool outside the default groups: the author gets it and its command."""
+    task = world.task()
+    monkeypatch.setitem(b.REPO_TOOL_GROUPS, task.repo, ("selfcheck",))
+    broker, _ = world.broker()
+    task_id, _ = broker.run(task)
+    assert (world.home / "deps-calls.txt").read_text() == f"{task_id} selfcheck\n"
+    lint = "`sandbox-run uv run --group=selfcheck ruff check .`"
+    assert lint in _agent_prompt(world)
+
+
+def test_only_the_default_groups_without_an_entry(world: World) -> None:
+    broker, _ = world.broker()
+    task_id, _ = broker.run(world.task())
+    assert (world.home / "deps-calls.txt").read_text() == f"{task_id}\n"
+    assert "`sandbox-run uv run ruff check .`" in _agent_prompt(world)
+
+
+def test_the_tool_groups_of_devtools_exist_and_have_ruff() -> None:
+    """A renamed group would stop every task of devtools before it starts."""
+    root = Path(b.__file__).parent
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    groups = b.REPO_TOOL_GROUPS["devtools"]
+    packages = [p for name in groups for p in project["dependency-groups"][name]]
+    assert any(p.startswith("ruff") for p in packages)
 
 
 def test_the_suite_of_devtools_names_existing_tests() -> None:
