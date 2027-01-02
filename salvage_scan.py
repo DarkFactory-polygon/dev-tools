@@ -345,14 +345,32 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
+def _lock_files(git_dir: Path) -> list[Path]:
+    """*.lock в корне git-папки и на любой глубине под refs/ и worktrees/."""
+    locks = sorted(git_dir.glob("*.lock"))
+    for sub in ("refs", "worktrees"):
+        locks += sorted(git_dir.joinpath(sub).rglob("*.lock"))
+    return locks
+
+
 def scan_locks(repo: Path, *, now: float, lock_age_s: float) -> list[Finding]:
-    """stale-lock: *.lock старше порога; gc.pid мёртвого процесса — сразу."""
+    """stale-lock: *.lock старше порога; gc.pid мёртвого процесса — сразу.
+
+    Кроме корня git-папки смотрим refs/ (замок ветки `refs/heads/x.lock`)
+    и worktrees/ (`worktrees/<name>/index.lock`); объект — путь
+    относительно git-папки. Замок, исчезнувший во время скана, пропускаем.
+    """
     git_dir = Path(git(repo, "rev-parse", "--absolute-git-dir"))
     findings: list[Finding] = []
-    for lock in sorted(git_dir.glob("*.lock")):
-        age = now - lock.stat().st_mtime
+    for lock in _lock_files(git_dir):
+        try:
+            mtime = lock.stat().st_mtime
+        except FileNotFoundError:
+            continue
+        age = now - mtime
         if age > lock_age_s:
-            findings.append(Finding(repo.name, "stale-lock", lock.name, age))
+            obj = lock.relative_to(git_dir).as_posix()
+            findings.append(Finding(repo.name, "stale-lock", obj, age))
     gc_pid = git_dir / "gc.pid"
     if gc_pid.exists():
         age = now - gc_pid.stat().st_mtime
