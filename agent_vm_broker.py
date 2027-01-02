@@ -135,6 +135,9 @@ REPO_SUITES = {
     ),
     "spec-runner": (*SUITE, "-m", "not slow"),
 }
+# Dependency groups with the tools of a repository that uv does not install by
+# default. Without them the author cannot check the format that the build checks.
+REPO_TOOL_GROUPS = {"devtools": ("selfcheck",)}
 PROMPT_RULES = """\
 You work in a git repository checked out on branch {branch}. Do the task
 below inside this repository only. When you are done, commit every change on
@@ -143,7 +146,7 @@ message; leave the work tree clean. Do not push, do not create branches, do
 not try to reach any forge: the result is taken from your commits.
 
 Run code only with `sandbox-run <command>`, for example
-`sandbox-run {suite}` or `sandbox-run uv run ruff check .`. It runs
+`sandbox-run {suite}` or `sandbox-run {lint}`. It runs
 the command on a copy of the work tree as it is now, committed or not, in a
 container without a network; files changed there are not kept. Before the last
 commit run the whole suite, exactly as in the first example, and fix what your
@@ -162,6 +165,12 @@ Task:
 def suite_command(repo: str) -> tuple[str, ...]:
     """The command that runs the suite of a repository in the sandbox."""
     return REPO_SUITES.get(repo, SUITE)
+
+
+def lint_command(repo: str) -> tuple[str, ...]:
+    """The lint command that the author is given as an example."""
+    groups = [f"--group={name}" for name in REPO_TOOL_GROUPS.get(repo, ())]
+    return ("uv", "run", *groups, "ruff", "check", ".")
 
 
 class BrokerError(Exception):
@@ -513,7 +522,7 @@ cat /usr/local/share/df-sandbox/Containerfile
 
 GUEST_DEPS = r"""
 set -eu
-exec sandbox-deps "$1"
+exec sandbox-deps "$@"
 """
 
 # The author's own runs first, then the broker's run on the returned head.
@@ -1022,7 +1031,8 @@ class Broker:
             ["git", "-C", str(repo), "archive", "--format=tar", ref],
             capture_output=True, check=True,
         ).stdout  # fmt: skip
-        done = guest.run(GUEST_DEPS, [task_id], tree, 700)
+        groups = REPO_TOOL_GROUPS.get(repo.name, ())
+        done = guest.run(GUEST_DEPS, [task_id, *groups], tree, 700)
         self.log(task_id, "sandbox-deps", code=done.returncode,
                  seconds=round(self.now() - started))  # fmt: skip
         if done.returncode != 0:
@@ -1059,6 +1069,7 @@ class Broker:
             branch=branch,
             title=task.title,
             suite=shlex.join(suite_command(task.repo)),
+            lint=shlex.join(lint_command(task.repo)),
         )
         prompt = rules + task.text
         started = self.now()
