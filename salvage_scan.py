@@ -108,6 +108,22 @@ def _ref_exists(repo: Path, ref: str) -> bool:
     return _run_git(repo, "rev-parse", "--verify", "-q", ref).returncode == 0
 
 
+def _ref_present(repo: Path, ref: str) -> bool:
+    """Есть ли ссылка; в отличие от `_ref_exists`, сбой git — не «нет».
+
+    `rev-parse --verify -q` отвечает 1, когда ссылки нет; любой другой
+    ненулевой код (128 — сломанный репозиторий, нет доступа и т. п.) —
+    GitError, иначе сбой проверки спрятал бы находки (DFY-85, ревью).
+    """
+    result = _run_git(repo, "rev-parse", "--verify", "-q", ref)
+    if result.returncode in (0, 1):
+        return result.returncode == 0
+    raise GitError(
+        f"git -C {repo} rev-parse --verify -q {ref} failed "
+        f"(exit {result.returncode}): {result.stderr.strip()}"
+    )
+
+
 def _is_ancestor(repo: Path, ref: str, of: str) -> bool:
     result = _run_git(repo, "merge-base", "--is-ancestor", ref, of)
     if result.returncode in (0, 1):
@@ -150,10 +166,38 @@ def _worktree_blocks(porcelain: str) -> list[dict[str, str]]:
     return blocks
 
 
+def _worktree_admin_dir(common: Path, wt_path: str) -> Path | None:
+    """Служебный каталог `<common>/worktrees/<id>`, чей `gitdir` указывает на wt.
+
+    Имя `<id>` git берёт из последней части пути и при коллизии добавляет
+    число (`one/wt` → `wt`, `two/wt` → `wt1`), поэтому строить его из пути
+    нельзя (DFY-91). Путь в `gitdir` — `<worktree>/.git`, абсолютный либо
+    относительный служебного каталога (`--relative-paths`). Каталог самого
+    worktree может быть уже удалён — сравниваются только строки путей.
+    """
+    root = common / "worktrees"
+    try:
+        admins = sorted(p for p in root.iterdir() if p.is_dir())
+    except OSError:
+        return None
+    target = os.path.realpath(wt_path)
+    for admin in admins:
+        try:
+            raw = (admin / "gitdir").read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeDecodeError):
+            continue
+        if not raw:
+            continue
+        dotgit = os.path.realpath(admin / raw)  # абсолютный raw перекрывает admin
+        if os.path.dirname(dotgit) == target:
+            return admin
+    return None
+
+
 def _worktree_admin_age(repo: Path, wt_path: str, now: float) -> float | None:
     common = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir"))
-    admin = common / "worktrees" / Path(wt_path).name
-    if not admin.exists():
+    admin = _worktree_admin_dir(common, wt_path)
+    if admin is None:
         return None
     return now - admin.stat().st_mtime
 
@@ -215,9 +259,18 @@ def scan_branches(
     # Цели слияния — ПОЛНЫМИ именами: короткое `origin/main` git разрешил
     # бы в локальную ветку с таким именем, и она оказалась бы предком самой
     # себя, то есть «влитой» (продолжение находки ревью #378, круг 2).
-    merge_targets = [f"refs/heads/{default}"]
-    if _ref_exists(repo, f"refs/remotes/origin/{default}"):
-        merge_targets.append(f"refs/remotes/origin/{default}")
+    # Локального дефолта может не быть (человек работает на фиче и снёс
+    # `main`, DFY-85): тогда судим только по `origin/<default>`, а не
+    # роняем скан всего флота на `merge-base` с несуществующей ссылкой.
+    local_target = f"refs/heads/{default}"
+    remote_target = f"refs/remotes/origin/{default}"
+    merge_targets = [
+        target for target in (local_target, remote_target) if _ref_present(repo, target)
+    ]
+    if not merge_targets:
+        # Нет ни одной цели — прежнее поведение: git скажет, что не так,
+        # и это GitError, а не молчаливое «всё не влито».
+        merge_targets = [local_target]
     findings: list[Finding] = []
     seen: set[str] = set()
     for line in raw.splitlines():
@@ -261,6 +314,8 @@ def scan_unpushed(repo: Path, default: str, *, now: float) -> list[Finding]:
     upstream = f"origin/{default}"
     if not _ref_exists(repo, f"refs/remotes/{upstream}"):
         return []  # набор-vs-диск и странные клоны — забота release-drift
+    if not _ref_present(repo, f"refs/heads/{default}"):
+        return []  # локального дефолта нет — незапушенному на нём взяться неоткуда
     span = f"{upstream}..{default}"
     count = int(git(repo, "rev-list", "--count", span))
     if count == 0:
@@ -290,14 +345,32 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
+def _lock_files(git_dir: Path) -> list[Path]:
+    """*.lock в корне git-папки и на любой глубине под refs/ и worktrees/."""
+    locks = sorted(git_dir.glob("*.lock"))
+    for sub in ("refs", "worktrees"):
+        locks += sorted(git_dir.joinpath(sub).rglob("*.lock"))
+    return locks
+
+
 def scan_locks(repo: Path, *, now: float, lock_age_s: float) -> list[Finding]:
-    """stale-lock: *.lock старше порога; gc.pid мёртвого процесса — сразу."""
+    """stale-lock: *.lock старше порога; gc.pid мёртвого процесса — сразу.
+
+    Кроме корня git-папки смотрим refs/ (замок ветки `refs/heads/x.lock`)
+    и worktrees/ (`worktrees/<name>/index.lock`); объект — путь
+    относительно git-папки. Замок, исчезнувший во время скана, пропускаем.
+    """
     git_dir = Path(git(repo, "rev-parse", "--absolute-git-dir"))
     findings: list[Finding] = []
-    for lock in sorted(git_dir.glob("*.lock")):
-        age = now - lock.stat().st_mtime
+    for lock in _lock_files(git_dir):
+        try:
+            mtime = lock.stat().st_mtime
+        except FileNotFoundError:
+            continue
+        age = now - mtime
         if age > lock_age_s:
-            findings.append(Finding(repo.name, "stale-lock", lock.name, age))
+            obj = lock.relative_to(git_dir).as_posix()
+            findings.append(Finding(repo.name, "stale-lock", obj, age))
     gc_pid = git_dir / "gc.pid"
     if gc_pid.exists():
         age = now - gc_pid.stat().st_mtime

@@ -43,6 +43,18 @@ def db_spec(spec: str) -> tuple[str, Path]:
     return repo, Path(path)
 
 
+def _spec_runner_db(db: Path, repo: str) -> Iterable[Observation]:
+    """`sources.spec_runner_db`, but a path that is not a file is an error.
+
+    `sources.spec_runner_db` yields nothing for a DB it cannot open, which
+    makes a typo in `--spec-runner-db` look like "no findings".
+    """
+    if not db.is_file():
+        reason = "not a file" if db.exists() else "no such file"
+        raise FileNotFoundError(reason)
+    return sources.spec_runner_db(db, repo)
+
+
 def gather(args: argparse.Namespace) -> list[Observation]:
     """All observations of the requested sources; a broken source is skipped."""
     jobs: list[tuple[str, Callable[[], Iterable[Observation]]]] = []
@@ -50,7 +62,7 @@ def gather(args: argparse.Namespace) -> list[Observation]:
     dbs.extend(args.spec_runner_db or [])
     for repo, db in dbs:
         jobs.append(
-            (f"spec-runner db {db}", lambda r=repo, d=db: sources.spec_runner_db(d, r))
+            (f"spec-runner db {db}", lambda r=repo, d=db: _spec_runner_db(d, r))
         )
     if args.runs_root:
         jobs.append(("edge journals", lambda: sources.edge_journals(args.runs_root)))

@@ -314,8 +314,9 @@ def finding_issues(repo: str, api: Api = real_api) -> Iterator[Observation]:
 
 def _issue(repo: str, item: dict) -> Observation:
     labels = {lbl["name"] for lbl in item.get("labels", []) if isinstance(lbl, dict)}
-    body = item.get("body") or ""
-    title = str(item.get("title") or "")
+    # A body edited in the browser comes with CRLF line ends (DFY-89).
+    body = _lf(item.get("body") or "")
+    title = _lf(str(item.get("title") or ""))
     kind = _label_value(labels, "kind") or _form(body, "Kind") or "problem"
     scope = _label_value(labels, "scope") or _form(body, "Scope") or "darkfactory"
     target = _form(body, "Repository") or _match(_REPO_BODY, body)
@@ -340,6 +341,11 @@ def _issue(repo: str, item: dict) -> Observation:
         evidence=(str(item.get("html_url") or f"{repo}#{item['number']}"),),
     )
     return obs.with_fingerprint(repo.lower(), fp_part)
+
+
+def _lf(text: str) -> str:
+    """Text with CRLF and lone CR line ends turned into LF."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _label_value(labels: set[str], prefix: str) -> str | None:

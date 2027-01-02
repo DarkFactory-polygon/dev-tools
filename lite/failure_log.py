@@ -27,7 +27,9 @@ from lite import stop_findings as sf
 from lite.i18n import t
 from lite.output import split_refusal
 
-RunsSnapshot = dict[str, float]
+# `run_id` → (mtime `run.json`, sha256 его содержимого): на Linux время
+# файла меняется грубыми шагами, две быстрые записи могут совпасть по mtime
+RunsSnapshot = dict[str, tuple[float, str]]
 HISTORY_NAME = "history.jsonl"
 HISTORY_CAP = 200
 UNCHANGED_NOTE = "вызов его не менял"
@@ -145,17 +147,20 @@ def load(cwd: Path) -> FailureRecord | None:
 
 
 def snapshot_runs() -> RunsSnapshot:
-    """`run_id` → mtime `run.json` по всем прогонам."""
+    """`run_id` → (mtime, sha256 содержимого) `run.json` по всем прогонам."""
     out: RunsSnapshot = {}
     try:
         run_ids = rs.all_run_ids()
     except (OSError, ValueError):
         return out  # снимок — подсказка для отчёта, не повод менять код dfl
     for run_id in run_ids:
+        path = rs.run_dir(run_id) / "run.json"
         try:
-            out[run_id] = (rs.run_dir(run_id) / "run.json").stat().st_mtime
+            mtime = path.stat().st_mtime
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
         except OSError:
             continue
+        out[run_id] = (mtime, digest)
     return out
 
 
@@ -169,7 +174,7 @@ def changed_runs(
     mine = [r for r in after if _target_root(r) == _root(cwd)]
     if not mine:
         return [], ""
-    return [max(mine, key=lambda r: after[r])], t(UNCHANGED_NOTE)
+    return [max(mine, key=lambda r: after[r][0])], t(UNCHANGED_NOTE)
 
 
 def _root(cwd: Path) -> str:

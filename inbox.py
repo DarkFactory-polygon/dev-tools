@@ -60,7 +60,11 @@ SEARCH_LIMIT = 1000
 
 # A field is a line of its own; a mention inside prose is not a field. Without
 # the line anchor, "see slug: x in the docs" would be read as a declaration.
-FIELD = "^[ \t]*{name}:[ \t]*(\\S+)[ \t]*$"
+# A body edited in the GitHub web UI is stored with CRLF line ends, and `$`
+# under MULTILINE only matches before `\n`, so the `\r` must be allowed as
+# trailing whitespace. It is not allowed before the value: `[ \t]*` stops at
+# the line end, so an empty `slug:\r\n` never reads the next line as its value.
+FIELD = "^[ \t]*{name}:[ \t]*(\\S+)[ \t\r]*$"
 
 
 def parse_field(body: str, name: str) -> str | None:
@@ -319,6 +323,13 @@ def _selftest() -> int:
     # A mention inside prose is not a field: the field is a line of its own.
     assert parse_field("see slug: x in the docs", "slug") is None, (
         "inline mention read as field"
+    )
+    # A body saved in the browser has CRLF line ends; it must parse the same.
+    crlf = body.replace("\n", "\r\n")
+    assert parse_field(crlf, "slug") == "benchmark-2", "CRLF slug not parsed"
+    assert parse_field(crlf, "from") == "arbiter#crossover-gate", "CRLF from lost"
+    assert parse_field("slug:\r\nfrom: a#b\r\n", "slug") is None, (
+        "empty CRLF field read the next line"
     )
 
     with tempfile.TemporaryDirectory() as tmp:

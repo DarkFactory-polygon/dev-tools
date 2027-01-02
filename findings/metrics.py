@@ -322,10 +322,10 @@ def _merger(repo: str, item: dict, agent_login: str | None, api: Api) -> str:
 
 
 def _git(argv: list[str], cwd: Path) -> str:
-    done = subprocess.run(
-        ["git", *argv], cwd=cwd, capture_output=True, text=True, check=False
-    )
-    return done.stdout if done.returncode == 0 else ""
+    # Bytes, not `text=True`: an old revision may not be UTF-8, and a lone CR
+    # inside a line must not become a line end.
+    done = subprocess.run(["git", *argv], cwd=cwd, capture_output=True, check=False)
+    return done.stdout.decode("utf-8", "replace") if done.returncode == 0 else ""
 
 
 def load_findings(vault: Path, into: Inputs, git: Git = _git) -> None:
@@ -377,21 +377,73 @@ def load_findings(vault: Path, into: Inputs, git: Git = _git) -> None:
     into.read.append("vault findings")
 
 
+# Commits that touch a line which may be the top-level `status`. Git's `-G`
+# takes a POSIX extended regex; `^` anchors at column 0, so a change of only
+# the indented `cause.status` is not a candidate. A candidate can still be a
+# line in the Markdown body, so each one is checked by parsing the frontmatter.
+STATUS_LINE = r"^status:"
+# Enough context lines for the diff to hold the whole file on both sides.
+WHOLE_FILE = "--unified=1000000"
+
+
+def _status(lines: list[str]) -> str | None:
+    """The frontmatter `status` as `load_findings` reads it, if any."""
+    try:
+        return str(schema.parse("\n".join(lines)).meta.get("status"))
+    except schema.FindingError:
+        return None
+
+
 def _resolved_at(vault: Path, path: Path, git: Git) -> dt.datetime | None:
-    """Commit time of the latest change that left the file `resolved`."""
+    """Commit time of the latest change that made the frontmatter `resolved`.
+
+    One `git log -p` with whole-file context gives, for each candidate commit
+    (newest first), the file before and after it; the first commit whose
+    status becomes `resolved` wins. A commit whose diff git did not show
+    cannot be checked and is taken as is.
+    """
     out = git(
         [
             "log",
-            "-1",
             "--format=%cI",
+            "-p",
+            "--no-color",
+            "--no-ext-diff",
+            WHOLE_FILE,
             "-G",
-            r"^status: resolved$",
+            STATUS_LINE,
             "--",
             str(path.relative_to(vault)),
         ],
         vault,
     )
-    return _when(out.strip())
+    commits: list[tuple[dt.datetime, list[str], list[str], bool]] = []
+    in_hunk = False
+    # Only "\n" ends a line of git's output. `splitlines()` would also cut a
+    # file line at U+2028 or CR, and its rest could look like a commit date.
+    for line in out.split("\n"):
+        at = _when(line.strip()) if line[:1].isdigit() else None
+        if at is not None:
+            commits.append((at, [], [], False))
+            in_hunk = False
+        elif not commits:
+            continue
+        elif line.startswith("@@"):
+            in_hunk = True
+            at, old, new, _ = commits[-1]
+            commits[-1] = (at, old, new, True)
+        elif in_hunk and line[:1] in (" ", "-"):
+            commits[-1][1].append(line[1:])
+            if line[:1] == " ":
+                commits[-1][2].append(line[1:])
+        elif in_hunk and line[:1] == "+":
+            commits[-1][2].append(line[1:])
+    for at, old, new, shown in commits:
+        if not shown:
+            return at
+        if _status(new) == "resolved" and _status(old) != "resolved":
+            return at
+    return None
 
 
 # --- metrics -------------------------------------------------------------------

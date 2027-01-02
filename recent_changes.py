@@ -75,11 +75,41 @@ def _head_exists(repo: Path) -> bool:
 
 
 def _status_path(entry: str) -> str:
-    # porcelain: "XY path" либо для rename/copy "XY orig -> new"
-    path = entry[3:]
-    if " -> " in path:
-        path = path.split(" -> ", 1)[1]
-    return path
+    # porcelain -z: "XY path"; для rename/copy — "XY new", а orig идёт отдельной
+    # NUL-записью (её пропускает _uncommitted_files). Без кавычек и \-escape.
+    return entry[3:]
+
+
+def _uncommitted_files(repo: Path) -> list[str]:
+    """Незакоммиченные пути по `git status --porcelain -z`, по одному на файл.
+
+    Без -z git берёт в кавычки и экранирует имена с пробелами/не-ASCII
+    ("\\320\\276...") и пишет rename как "orig -> new", что ломает имена,
+    в которых есть " -> ". С -z имена сырые, а orig — отдельная запись.
+    """
+    result = subprocess.run(
+        ["git", "-C", str(repo), "status", "--porcelain", "-z"],
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise GitError(
+            f"git -C {repo} status --porcelain -z failed (exit {result.returncode}): "
+            f"{result.stderr.decode('utf-8', 'replace').strip()}"
+        )
+    records = result.stdout.decode("utf-8", "replace").split("\0")
+    files: list[str] = []
+    i = 0
+    while i < len(records):
+        entry = records[i]
+        i += 1
+        if not entry:
+            continue
+        files.append(_status_path(entry))
+        if "R" in entry[:2] or "C" in entry[:2]:
+            i += 1  # следующая запись — исходное имя rename/copy
+    return files
 
 
 def recent_changes(root: Path, since: str = "midnight") -> list[dict]:
@@ -95,7 +125,7 @@ def recent_changes(root: Path, since: str = "midnight") -> list[dict]:
             ).splitlines()
         else:
             commits = []
-        dirty = git(repo, "status", "--porcelain").splitlines()
+        dirty = _uncommitted_files(repo)
         if commits or dirty:
             out.append(
                 {
@@ -112,7 +142,7 @@ def recent_changes(root: Path, since: str = "midnight") -> list[dict]:
                         for c in commits
                     ],
                     "uncommitted": len(dirty),
-                    "uncommitted_files": [_status_path(d) for d in dirty[:MAX_FILES]],
+                    "uncommitted_files": dirty[:MAX_FILES],
                     "truncated": len(dirty) > MAX_FILES,
                 }
             )
